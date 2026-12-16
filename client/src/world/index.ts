@@ -26,7 +26,8 @@ import { XP_ORB } from '../../../server/src/sim/xp.ts'
 import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
 import { alembicAccepts, isAlembic } from '../../../server/src/sim/brewing.ts'
 import { VoxelWorld, editKey } from '../../../server/src/sim/voxel.ts'
-import { GEN_VOID } from '../../../server/src/sim/worldgen.ts'
+import { GEN_PLOTS, GEN_VOID, isMadeWorld } from '../../../server/src/sim/worldgen.ts'
+import { plotAt, plotHome } from '../../../server/src/sim/plots.ts'
 import { isIsleCell, isleStand, type IslandView, type IsleNews } from '../../../server/src/sim/oneblock.ts'
 import LocalEffects from '../effects'
 import SignText from '../voxel/signText'
@@ -144,6 +145,13 @@ export default class GameWorld {
     // the world streams per chunk: edits first, then the chunk (see Terrain remote mode)
     terrain.requestEdits = flat => network.requestChunks(flat)
     network.onChunkEdits = buf => terrain.receiveEdits(buf)
+    // Plot Build: a plot handed over or let go; the player's own plot
+    network.onPlotReset = buf => terrain.resetChunks(buf)
+    network.onPlot = i => {
+      this.plot = i
+      this.onPlot?.(i)
+    }
+    control.mayEdit = (x, z) => this.mayEdit(x, z)
     // reconnected (maybe to another room), edits may have changed meanwhile. The same world: the land stays
     // on screen and only what changed comes in (resync); restarting the land here left the player standing
     // in an empty sky for seconds after every drop. Another world: streamed from the start
@@ -197,7 +205,7 @@ export default class GameWorld {
       const id = this.renderer.pick(raycaster, maxDistance) ?? (assist ? this.assistTarget(raycaster.ray, maxDistance) : null)
       const rp = this.network.remotePlayers
       // (touch: another player close to the crosshair counts too, as monsters do)
-      const pvp = this.online && !this.peaceful && this.terrain.genVersion !== GEN_VOID
+      const pvp = this.online && !this.peaceful && !isMadeWorld(this.terrain.genVersion)
       const player = pvp ? rp.pick(raycaster.ray, maxDistance) ?? (assist ? rp.pickNear(raycaster.ray, maxDistance, this.solidAt) : null) : null
       if (player) {
         const m = id ? this.renderer.smoothed.get(id) : undefined
@@ -563,6 +571,25 @@ export default class GameWorld {
     this.network.room?.send(type, msg)
   }
 
+  // ------------------------------------------------------------ Plot Build
+
+  /** Plot Build: the player's own plot (-1: none, or not a Plot Build world) */
+  plot = -1
+  /** the server told the player's plot (each welcome: a rejoin after a drop may give another one) */
+  onPlot?: (plot: number) => void
+  /** a Plot Build world (sim/plots.ts) */
+  get plots() {
+    return this.online && this.terrain.genVersion === GEN_PLOTS
+  }
+  /** may the player build, break or use things at column (x, z)? In Plot Build only on their own plot */
+  mayEdit(x: number, z: number) {
+    return !this.plots || (this.plot >= 0 && plotAt(x, z) === this.plot)
+  }
+  /** where the player stands on their own plot (feet; null: none) */
+  plotHome() {
+    return this.plots && this.plot >= 0 ? plotHome(this.plot) : null
+  }
+
   /** where to stand on the island (feet; null: no island) */
   isleHome() {
     const i = this.island
@@ -614,6 +641,7 @@ export default class GameWorld {
   }
 
   stop() {
+    this.plot = -1
     if (this.creative) this.setCreative(false)
     if (this.peaceful) this.setPeaceful(false)
     if (this.island) this.isleUpdate(null, null)

@@ -346,6 +346,19 @@ export default class VoxelTerrain {
     })
   }
 
+  /**
+   * Plot Build: the server replaced these chunks' edits as a whole (packChunkSet: a plot handed to a player
+   * with their build, or let go). A chunk this browser knows takes them block by block (made again when
+   * edits went); one it never asked for gets them from the server when it comes into range.
+   */
+  resetChunks(buf: Uint8Array) {
+    if (!this.remote) return
+    readChunkSet(buf, (cx, cz, packed) => {
+      const key = chunkKey(cx, cz)
+      if (this.known.has(key)) this.applyResync(cx, cz, key, packed)
+    })
+  }
+
   /** multiplayer: chunks on screen whose edits are asked for again after a reconnect (resync) */
   private resyncing = new Set<number>()
 

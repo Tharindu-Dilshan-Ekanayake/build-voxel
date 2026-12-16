@@ -29,12 +29,13 @@ import {
   type PlayerRecord,
   type PlayerWorldEntry,
   type PlayerWorldPatch,
+  type PlotRecord,
   type QueueEntry,
   type Store,
   type WorldRecord,
   type WorldSummary
 } from './types.ts'
-import { worldDifficultyOf, worldModeOf } from './types.ts'
+import { cleanPlotRecord, worldDifficultyOf, worldModeOf } from './types.ts'
 
 /** Invite a friend, in accounts/<key>.json (see Store.friendInfo) */
 type FriendRecord = { code: string; by: string; friends: number; owed: number; paid: number }
@@ -455,6 +456,23 @@ export class FileStore implements Store {
       const old = (await this.read<Record<string, unknown>>(this.accountPath(key))) ?? {}
       await this.write(this.accountPath(key), { ...old, daily: rec })
     })
+  }
+
+  /** plots/<key>.json: a player's Plot Build build (the edits base64) */
+  private plotPath(key: string) {
+    return join(this.dir, 'plots', `${safe(key)}.json`)
+  }
+
+  loadPlot(key: string) {
+    return this.serial(async () => {
+      const raw = await this.read<{ build?: string; signs?: unknown; chests?: unknown; row?: unknown; updatedAt?: unknown }>(this.plotPath(key))
+      if (!raw || typeof raw.build !== 'string') return null
+      return cleanPlotRecord({ ...raw, build: new Uint8Array(Buffer.from(raw.build, 'base64')) })
+    })
+  }
+
+  savePlot(key: string, rec: PlotRecord) {
+    return this.serial(() => this.write(this.plotPath(key), { ...rec, build: Buffer.from(rec.build.buffer, rec.build.byteOffset, rec.build.byteLength).toString('base64') }))
   }
 
   /** friend-codes.json: friend code -> account key */

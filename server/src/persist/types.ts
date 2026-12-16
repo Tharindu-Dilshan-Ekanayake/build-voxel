@@ -45,9 +45,10 @@ export type WorldRecord = {
   /** One Block worlds: the players' islands (sim/oneblock.ts OneBlock.toJSON) */
   oneblock?: unknown
 }
-export type WorldMode = 'survival' | 'creative' | 'oneblock'
+/** 'plots': Plot Build (sim/plots.ts), the game's one mode since 2026-12-16; the others are older worlds' */
+export type WorldMode = 'survival' | 'creative' | 'oneblock' | 'plots'
 /** a stored / sent mode, cleaned (anything else is survival) */
-export const worldModeOf = (m: unknown): WorldMode => (m === 'creative' || m === 'oneblock' ? m : 'survival')
+export const worldModeOf = (m: unknown): WorldMode => (m === 'creative' || m === 'oneblock' || m === 'plots' ? m : 'survival')
 /** a stored / sent difficulty for a world of this mode (only Survival can be Peaceful) */
 export const worldDifficultyOf = (mode: WorldMode, d: unknown): Difficulty => (mode === 'survival' ? difficultyOf(d) : 'normal')
 
@@ -141,6 +142,39 @@ export type ChunkEdits = { cx: number; cz: number; packed: Uint8Array }
 
 /** one chest's contents ("x,y,z" key; slots null = the chest is gone) */
 export type ChestRecord = { key: string; slots: unknown[] | null }
+
+/**
+ * Plot Build: a player's build, kept in their account (any room, any plot: sim/plots.ts). Positions are
+ * relative to the plot: chunks 0 .. PLOT_CHUNKS - 1 from its corner, keys "dx,y,dz" from its corner block.
+ */
+export type PlotRecord = {
+  /** the plot's chunks' packed edits (packChunkSet; chunk x / z relative to the plot) */
+  build: Uint8Array
+  /** what is written on its signs: ["dx,y,dz", lines] */
+  signs?: [string, string[]][]
+  /** what is in its chests: ["dx,y,dz", slots] */
+  chests?: [string, unknown[]][]
+  /** the row it was built on (0 north of the lobby, 1 south): it gets a plot on that side again when one is free */
+  row?: number
+  updatedAt: number
+}
+
+const REL_KEY_RE = /^-?\d+,-?\d+,-?\d+$/
+/** a plot record as read back from storage (anything malformed left out; null when there is no build) */
+export const cleanPlotRecord = (raw: { build?: unknown; signs?: unknown; chests?: unknown; row?: unknown; updatedAt?: unknown } | null | undefined): PlotRecord | null => {
+  if (!raw || !(raw.build instanceof Uint8Array)) return null
+  const pairs = <T>(v: unknown, ok: (x: unknown) => x is T): [string, T][] =>
+    Array.isArray(v) ? v.filter((e): e is [string, T] => Array.isArray(e) && typeof e[0] === 'string' && REL_KEY_RE.test(e[0]) && ok(e[1])) : []
+  const isLines = (x: unknown): x is string[] => Array.isArray(x) && x.every(l => typeof l === 'string')
+  const isSlots = (x: unknown): x is unknown[] => Array.isArray(x)
+  return {
+    build: raw.build,
+    signs: pairs(raw.signs, isLines),
+    chests: pairs(raw.chests, isSlots),
+    ...(raw.row === 0 || raw.row === 1 ? { row: raw.row } : {}),
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : 0
+  }
+}
 
 export type PlayerRecord = {
   inventory: { slots: unknown[]; selected: number }
@@ -256,6 +290,9 @@ export interface Store {
   /** an account's daily-reward record (across worlds); null when it never claimed one */
   loadDaily(key: string): Promise<DailyRecord | null>
   saveDaily(key: string, rec: DailyRecord): Promise<void>
+  /** Plot Build: a player's build (null when they never built) */
+  loadPlot(key: string): Promise<PlotRecord | null>
+  savePlot(key: string, rec: PlotRecord): Promise<void>
   /** an account's friend code and invites (the code is made on the first ask) */
   friendInfo(key: string): Promise<FriendInfo>
   /**

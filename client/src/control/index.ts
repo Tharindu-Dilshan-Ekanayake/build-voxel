@@ -239,6 +239,13 @@ export default class Control {
   private stepDist = 0
   private digTimer = 0
   onPlace: BlockAction | null = null
+  /**
+   * Plot Build: may the player build, break or use things at block column (x, z)? (null: everywhere). The
+   * server decides; this keeps a refused block from flickering in and says why at once (onRefused).
+   */
+  mayEdit: ((x: number, z: number) => boolean) | null = null
+  /** a block the player may not touch was mined, placed or used (Plot Build: not their plot) */
+  onRefused: (() => void) | null = null
   onOpenCrafting: (() => void) | null = null
   onOpenStonecutter: (() => void) | null = null
   /** an enchanting altar, anvil or grindstone was right-clicked */
@@ -858,7 +865,10 @@ export default class Control {
     const get = (x: number, y: number, z: number) => this.terrain.getBlock(x, y, z)
     // containers open unless sneaking with a block in hand (Java)
     const placingBlock = !!def && ITEM_TO_BLOCK.has(def.id)
-    if (t.valid && !(this.keys.sneak && placingBlock)) {
+    // Plot Build: what stands on another player's plot (or in the lobby) is not the player's to open or use
+    const mine = !t.valid || !this.mayEdit || this.mayEdit(t.x, t.z)
+    if (t.valid && !mine && !placingBlock) this.onRefused?.()
+    if (t.valid && mine && !(this.keys.sneak && placingBlock)) {
       // a chair: sit on it (sneak + right-click places instead)
       if (SHAPE_KIND[t.id] === KIND_CODE.chair && !this.keys.sneak) {
         this.sit(t.x, t.y, t.z)
@@ -928,7 +938,7 @@ export default class Control {
       return
     }
     // a hoe tills, an axe strips logs, bone meal grows plants, ripe berries are picked (the world checks)
-    const action = t.valid ? useAction(t.id, def?.id, t.x, t.y, t.z, get) : null
+    const action = t.valid && mine ? useAction(t.id, def?.id, t.x, t.y, t.z, get) : null
     if (action) {
       const opens = action === 'toggle' && SHAPE_OPEN[TOGGLE[t.id]] === 1
       if (this.onUse?.(t.x, t.y, t.z)) {
@@ -1063,10 +1073,13 @@ export default class Control {
       id = bedFoot(id, lookFacing(look.x, look.z))
       const [hx, hz] = bedPartner(id, x, z)
       if (!REPLACEABLE[this.terrain.getBlock(hx, y, hz)] || !SOLID[below] || !SOLID[this.terrain.getBlock(hx, y - 1, hz)]) return
+      if (this.mayEdit && !this.mayEdit(hx, hz)) return this.onRefused?.()
       if (this.blockOverlapsPlayer(hx, y, hz)) return
     }
     // never place a solid block inside the player
     if (SOLID[id] && !merging && this.blockOverlapsPlayer(x, y, z)) return
+    // Plot Build: blocks go only on the player's own plot
+    if (this.mayEdit && !this.mayEdit(x, z)) return this.onRefused?.()
     // the world uses up the held block (server-side in multiplayer)
     this.onPlace?.(x, y, z, id, null)
     this.onPlaced?.(x, y, z, id)
@@ -1183,7 +1196,10 @@ export default class Control {
   private updateMining(dt: number) {
     if (this.breakCooldown > 0) this.breakCooldown -= dt
     const t = this.target
-    if (!this.mining || !t.valid || this.breakCooldown > 0) {
+    // Plot Build: blocks off the player's own plot never break (said once per press: onRefused)
+    const refused = this.mining && t.valid && !!this.mayEdit && !this.mayEdit(t.x, t.z)
+    if (refused) this.onRefused?.()
+    if (!this.mining || !t.valid || this.breakCooldown > 0 || refused) {
       this.highlight.setProgress(0)
       if (!t.valid) this.miningProgress = 0
       return

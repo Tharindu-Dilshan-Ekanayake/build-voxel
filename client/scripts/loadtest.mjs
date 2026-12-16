@@ -1,23 +1,26 @@
 #!/usr/bin/env node
 /**
- * Load test: 25 bot players in one world, then the client's fps as the 25th player.
+ * Load test: 8 bot players in one room (Plot Build: 8 plots), then the client's fps as the 8th player.
  *
  *   npm run build                      (once: the test runs server/build)
  *   npm run loadtest                   (from the project root)
- *   npm --prefix client run loadtest -- --bots 25 --seconds 60 --fps-seconds 20 --no-browser --out report.json --profile
+ *   npm --prefix client run loadtest -- --bots 8 --seconds 60 --fps-seconds 20 --no-browser --out report.json --profile
  *   (--profile also saves a CPU profile of each browser run next to the report, for Chrome DevTools)
  *
  * Everything runs on this machine and is removed afterwards:
  * - a stand-in for Boxity's token check, only for this test: bots get accounts, so the creator's
- *   invite code can make some of them members (20 public + 5 reserved seats: a full world)
+ *   invite code can make some of them members (a Plot Build room keeps no reserved seats: 8 for anyone)
  * - the game server from server/build on a free port, saving into a temp folder, with STATS_KEY set
  *   so GET /api/stats answers (CPU, memory, event loop delay, tick times)
  * - bots: bot 0 creates the world, the others join it by id (the last five with the invite code).
- *   Builders stay near the spawn, walk and mine / place; idlers stand and look around; explorers walk
- *   outwards and ask for the chunks they reach (like a client at render distance 5)
+ *   Builders stay near the spawn, walk and mine / place (in the lobby: refused, as off a plot);
+ *   idlers stand and look around; explorers walk outwards and ask for the chunks they reach (like a
+ *   client at render distance 5)
  * - client fps (needs Chrome or Edge): one bot leaves, the Vite dev server and headless Chrome join as
- *   the 25th player next to the builders, turning around slowly. Desktop (HIGH) and phone (LOW, CPU
- *   4x slower). Headless Chrome is not held to 60 Hz, so fps shows how fast it could go.
+ *   the last player (the page joins the room by itself, as Plot Build does) next to the builders,
+ *   turning around slowly. Desktop (HIGH) and phone (LOW, CPU 4x slower). Where headless Chrome is not
+ *   held to 60 Hz, fps shows how fast it could go; where it is (a real GPU), one late frame in the run
+ *   already reads 59.9.
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -40,7 +43,7 @@ const opt = (name, fallback) => {
   const i = argv.indexOf(`--${name}`)
   return i >= 0 && argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback
 }
-const BOTS = Math.max(2, Math.min(25, Number(opt('bots', 25))))
+const BOTS = Math.max(2, Math.min(25, Number(opt('bots', 8))))
 const SECONDS = Math.max(10, Number(opt('seconds', 60)))
 const FPS_SECONDS = Math.max(5, Number(opt('fps-seconds', 20)))
 const BROWSER = !argv.includes('--no-browser')
@@ -181,7 +184,7 @@ const takeStats = async () => {
 }
 
 // ------------------------------------------------------------ 2. bots
-const TYPES = ['inv_state', 'roster', 'joined', 'sleepers', 'morning', 'pickup', 'hurt', 'explosion', 'arrow', 'chest', 'furnace_reply', 'sleep_result', 'afk_warn', 'afk_kick']
+const TYPES = ['inv_state', 'roster', 'joined', 'sleepers', 'morning', 'pickup', 'hurt', 'explosion', 'arrow', 'chest', 'furnace_reply', 'sleep_result', 'afk_warn', 'afk_kick', 'plot_reset']
 const bots = []
 let worldId = ''
 let phase = 'join'
@@ -375,7 +378,9 @@ else {
   cleanup.push(() => stop(vite))
   await waitHttp(`http://127.0.0.1:${VITE}/`, 60_000)
   // a seat for the browser: one explorer leaves (the world stays full with the browser in it)
-  const leaving = [...bots].reverse().find(b => b.role === 'explorer' && !b.closed && b.i < BOTS - INVITED)
+  // (with few bots no explorer may be outside the invited ones: then any bot but the creator)
+  const leaving =
+    [...bots].reverse().find(b => b.role === 'explorer' && !b.closed && b.i < BOTS - INVITED) ?? [...bots].reverse().find(b => !b.closed && b.i > 0)
   if (leaving) {
     leaving.closed = 1000
     await leaving.room.leave()
@@ -404,7 +409,16 @@ else {
         ready = await page.eval('!!window.__game && !!window.Legion').catch(() => false)
       }
       if (!ready) throw new Error('the game did not load')
-      const joined = await page.eval(`(async () => {
+      // Plot Build joins a room by itself as the page loads (the busiest room with a free plot: this
+      // world, one seat free). Wait for that; join by id only if it did not happen
+      let auto = false
+      for (let i = 0; i < 60 && !auto; i++) {
+        await sleep(250)
+        auto = await page.eval(`(() => { const G = window.__game; return G.ui.playing && G.network.worldId === '${worldId}' })()`).catch(() => false)
+      }
+      const joined = auto
+        ? (await page.eval(`(() => { window.__game.quality.set('${d.preset}'); return 0 })()`), 'joined')
+        : await page.eval(`(async () => {
         const G = window.__game
         Legion.SDK.auth.getToken = () => 'loadtest-viewer'
         Legion.SDK.auth.getUser = () => ({ _id: 'lt_viewer', username: 'viewer' })
@@ -464,6 +478,8 @@ else {
           onePercentLowFps: 1000 / p(0.99),
           frameMs: { p50: p(0.5), p95: p(0.95), p99: p(0.99), max: sorted[sorted.length - 1] },
           longFrames: frames.filter(x => x > 50).length,
+          // when each long frame came (ms into the measurement): at the start or on a beat says more than a count
+          longFrameAt: frames.reduce((out, x, k) => (x > 50 && out.push(Math.round(frames.slice(0, k).reduce((a, b) => a + b, 0))), out), []),
           drawCalls: { avg: calls.reduce((a, b) => a + b, 0) / calls.length, max: Math.max(...calls) },
           triangles: { avg: tris.reduce((a, b) => a + b, 0) / tris.length, max: Math.max(...tris) },
           playersDrawn: players,

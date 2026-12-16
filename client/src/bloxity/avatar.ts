@@ -300,6 +300,48 @@ const PART_SLOT: Record<string, { dir: string; suffix: string; field: string }> 
   leg_R: { dir: 'legs', suffix: '_R', field: 'legRId' },
   torso: { dir: 'torso', suffix: '', field: 'torsoId' }
 }
+// ------------------------------------------------------------ shader warm-up
+
+/**
+ * The avatars' kinds of material, made once and kept: they hold their compiled shaders (three throws a
+ * shader away when the last material using it is disposed, so these are never disposed).
+ */
+let warmKit: THREE.Group | null = null
+
+/**
+ * Meshes for compiling the avatars' shaders while a world is entered: put in the scene for the terrain's
+ * warm-up (one renderer.compile for all). A dressed player's first skin otherwise compiled its shader
+ * mid-play, the first time someone came near: a 100 ms stall on a phone. Covers the shapes three tells
+ * apart: a skinned body with its skin (one texture), clothes and hats cut out of their texture (alpha
+ * test, both sides) on a skinned or a rigid mesh, and the first-person arm (a rigid mesh with the skin,
+ * no fog, in the transparent list: hand/index.ts; 'transparent' is part of three's shader key).
+ * (On the rare GPU without float vertex textures the skinned shaders depend on the rig's bone count, so
+ * they may still compile on first sight.)
+ */
+export const avatarWarmKit = () => {
+  if (!warmKit) {
+    const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    const skin = new THREE.MeshLambertMaterial({ map: tex })
+    const cut = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide })
+    const arm = new THREE.MeshLambertMaterial({ map: tex, fog: false, transparent: true })
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(9, 3))
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(9, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(6, 2))
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(12, 4))
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(12, 4))
+    const skeleton = new THREE.Skeleton([new THREE.Bone()])
+    warmKit = new THREE.Group()
+    for (const m of [skin, cut]) {
+      const s = new THREE.SkinnedMesh(g, m)
+      s.bind(skeleton)
+      warmKit.add(s, new THREE.Mesh(g, m))
+    }
+    warmKit.add(new THREE.Mesh(g, arm))
+  }
+  return warmKit
+}
+
 // ------------------------------------------------------------ one draw per texture
 
 /** layer 0 off: an original part the merged mesh draws instead (its own `visible` stays the owner's) */

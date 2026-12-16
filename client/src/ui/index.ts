@@ -61,6 +61,7 @@ import { ApiError, quickPlay, quickPlayOneBlock, type QuickPick } from '../netwo
 import MultiplayerScreen from './multiplayer'
 import PrivateServerScreen from './privateserver'
 import QueueManager from './queue'
+import PlotButton from './plot'
 import VoxelTerrain from '../voxel'
 import GameWorld from '../world'
 import { boxity, type SettingKey } from '../bloxity'
@@ -198,6 +199,10 @@ export default class UI {
     // (the room's count: its state holds only the players near)
     this.oneBlock.online = () => this.network.room?.state?.online || 1
     this.oneBlock.onHome = () => this.isleHome()
+    // Plot Build: the My Plot button (H too); a block the player may not touch says why
+    this.plotButton = new PlotButton(() => this.isleHome())
+    world.onPlot = i => this.plotButton.set(world.plots ? i : -1, this.playing)
+    control.onRefused = () => this.plotRefused()
     this.oneBlock.onRepair = () => world.isleRepair()
     this.oneBlock.onTravel = stage => world.isleTravel(stage)
     this.oneBlock.onAsk = (type, msg) => world.isleAsk(type, msg)
@@ -295,8 +300,10 @@ export default class UI {
     this.joystick = new Joystick(control, (renderer?.domElement ?? document.querySelector('canvas')) as HTMLCanvasElement)
     // mod-style map and waypoints
     this.mapTiles = new MapTiles(terrain)
-    // My World works offline: the map's worker loads early (after start-up, when the page is idle)
-    setTimeout(() => (window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 0)))(() => this.mapTiles.warm()), 6000)
+    // My World works offline: the map's worker loads early (after start-up, when the page is idle). Plot
+    // Build never previews land (its ground is made, not generated): no worker (a world that needs it,
+    // opened by a link, starts it when its map first asks: MapTiles.wantPreview)
+    setTimeout(() => (window.requestIdleCallback ?? ((f: () => void) => setTimeout(f, 0)))(() => this.gameMode !== 'plots' && this.mapTiles.warm()), 6000)
     this.waypoints = new Waypoints()
     this.minimap = new Minimap(this.mapTiles, control, world, network, this.waypoints)
     this.worldMap = new WorldMap(this.mapTiles, control, network, this.waypoints)
@@ -468,8 +475,10 @@ export default class UI {
     this.modeIcons = modeIcons
     // the mode cards, then the chosen mode's bar right above its play buttons (Quick Join first)
     ;(this.quickJoinBtn ?? this.multiplayer)?.before(this.modePick, this.modeBack)
-    this.chooseMode('survival')
-    this.setMenuStep('mode')
+    // Plot Build is the game's one mode (the user, 2026-12-16): no mode cards, the title is one Play button
+    // (style.css body.plot-game hides the rest)
+    document.body.classList.add('plot-game')
+    this.chooseMode('plots')
 
     // multiplayer: the menu (Continue, My Worlds, Browse, Create, Join by Code, Join Friend)
     this.multiplayer?.addEventListener('click', () => this.openMultiplayer())
@@ -506,10 +515,13 @@ export default class UI {
       boxity.screen(this.mpScreen.isOpen ? 'panel' : 'menu')
     })
 
-    // Boxity's Join button / an invite opened the game with ?roomId=: go straight in
-    if (new URLSearchParams(location.search).get('roomId')) {
-      setTimeout(() => void this.joinWorld({}), 0)
-    }
+    // Plot Build: the game goes straight into a room's lobby as it loads. Boxity's Join button / an invite
+    // (?roomId=): that room; otherwise the busiest room with a free plot (or a new room). A failure stays on
+    // the title's Play button for a moment, then Play tries again
+    setTimeout(() => {
+      if (new URLSearchParams(location.search).get('roomId')) void this.joinWorld({})
+      else void this.quickJoinFromTitle()
+    }, 0)
 
     // server connection dropped: back to the start menu
     network.onDisconnect = code => {
@@ -517,13 +529,16 @@ export default class UI {
       this.onExit()
       // kicked: say why on the multiplayer menu
       if (code === CLOSE_AFK || code === CLOSE_REPLACED) {
-        this.openMultiplayer()
-        this.mpScreen.setStatus(
+        const why =
           code === CLOSE_AFK
             ? `You were idle${network.afkMinutes >= 1 ? ` for ${network.afkMinutes} minute${network.afkMinutes === 1 ? '' : 's'}` : ''}, so you left the world to free your seat.`
-            : 'You joined this world from another tab or device.',
-          true
-        )
+            : 'You joined this world from another tab or device.'
+        // (Plot Build: no multiplayer menu; the title's Play button takes them back in)
+        if (this.gameMode === 'plots') this.toast(why, 8000)
+        else {
+          this.openMultiplayer()
+          this.mpScreen.setStatus(why, true)
+        }
       }
     }
     network.onAfkWarn = seconds => this.toast(`You are idle: move or you will leave the world in ${seconds} s`)
@@ -872,7 +887,7 @@ export default class UI {
         if (this.world.island) this.noIsleMap()
         else options.set({ minimap: !options.get().minimap })
       }
-      if (acts.includes('isleHome') && inWorld && this.world.island && !this.anyScreenOpen()) this.isleHome()
+      if (acts.includes('isleHome') && inWorld && (this.world.island || this.world.plots) && !this.anyScreenOpen()) this.isleHome()
       if (acts.includes('goalSkip') && inWorld && !this.anyScreenOpen()) this.onGoalKey?.('skip')
       if (acts.includes('goalGuide') && inWorld && !this.anyScreenOpen()) this.onGoalKey?.('guide')
       if (acts.includes('trade') && inWorld && !this.anyScreenOpen()) this.tradePrompt.press()
@@ -1100,8 +1115,11 @@ export default class UI {
     const quickName = this.quickJoinBtn?.querySelector('.quick-name')
     if (quickName && !this.quickFromTitle) quickName.textContent = this.quickName()
     const sub = this.quickJoinBtn?.querySelector('.quick-sub')
-    if (sub) sub.textContent = mode === 'oneblock' ? 'Your own island in a shared sky' : 'Jump into the busiest world'
-    this.quickJoinBtn?.setAttribute('title', mode === 'oneblock' ? 'Play One Block online: your own island, other players all round' : 'Jump into the busiest world of this mode')
+    if (sub) sub.textContent = mode === 'oneblock' ? 'Your own island in a shared sky' : mode === 'plots' ? 'Build anything on your own plot' : 'Jump into the busiest world'
+    this.quickJoinBtn?.setAttribute(
+      'title',
+      mode === 'oneblock' ? 'Play One Block online: your own island, other players all round' : mode === 'plots' ? 'Join a room: a plot of your own, up to 8 builders' : 'Jump into the busiest world of this mode'
+    )
     this.setMenuStep('play')
   }
 
@@ -1131,11 +1149,37 @@ export default class UI {
   /** One Block: back onto the island (the panel's Home, H) */
   isleHome() {
     if (!this.playing) return
-    const spot = this.world.isleHome()
+    // (Plot Build: the player's own plot)
+    const spot = this.world.plotHome() ?? this.world.isleHome()
     if (!spot) return
     this.control.teleport(spot.x, spot.y, spot.z)
     this.control.audio.playEffect('blink')
   }
+  /** Plot Build: the My Plot button (top left) */
+  plotButton: PlotButton
+  /** when the player was last told a block is not theirs (once in a while, not on every frame of a press) */
+  private refusedAt = 0
+
+  /** Plot Build: a block off the player's plot was mined, placed or used: say whose it is not */
+  private plotRefused() {
+    const now = performance.now()
+    if (now - this.refusedAt < 3000 || !this.world.plots) return
+    this.refusedAt = now
+    const code = isMobile ? '' : keybinds.get('isleHome')
+    const key = code ? keyName(code) : ''
+    const mine = this.world.plot
+    this.toast(mine >= 0 ? `Not your plot! Build on Plot ${mine + 1}: ${key ? `press ${key}` : 'tap My Plot'} to go there` : 'You can only build on your own plot', 3000)
+  }
+
+  /** Plot Build: as the player comes in, which plot is theirs */
+  private plotHint() {
+    const mine = this.world.plot
+    if (mine < 0) return
+    const code = isMobile ? '' : keybinds.get('isleHome')
+    const key = code ? keyName(code) : ''
+    setTimeout(() => this.playing && this.toast(`Plot ${mine + 1} is yours: build anything there! ${key ? `Press ${key}` : 'Tap My Plot'} to go to it`, 6000), 900)
+  }
+
   addressEl = document.querySelector('#server-address')
 
   // player badge (Boxity identity)
@@ -1278,6 +1322,8 @@ export default class UI {
       this.mapTiles.clear()
       // saved progress: position and stats from the server, inventory arrives as 'inv_state'
       const w = snap.welcome
+      // Plot Build: the player's own plot (world.stop above forgot the one the welcome told)
+      this.world.plot = typeof w?.plot === 'number' ? w.plot : -1
       this.waypoints.set(w?.waypoints ?? [])
       this.world.setJob(w?.job ?? null)
       this.bed = w?.bed ?? null
@@ -1296,6 +1342,7 @@ export default class UI {
         this.oneBlockHint()
       }
       this.dueFlyHint()
+      if (this.world.plots) this.plotHint()
       if (w && !w.persistent) console.log('[multiplayer] playing as a guest: progress on this server is not saved')
       // the creator is sent the address; whoever came in with it (a guest host too) has it already
       this.setAddress(w?.private ? w.invite || (target.invite && w.world ? `${w.world}-${target.invite}` : '') : '')
@@ -1374,10 +1421,20 @@ export default class UI {
         : {
             create: true,
             mode: this.gameMode,
-            publicName: this.gameMode === 'oneblock' ? ONE_BLOCK_WORLD : user ? `${user.displayName || user.username}'s World`.slice(0, 32) : 'New World'
+            publicName: this.gameMode === 'oneblock' ? ONE_BLOCK_WORLD : this.gameMode === 'plots' ? 'Plot Build' : user ? `${user.displayName || user.username}'s World`.slice(0, 32) : 'New World'
           }
       this.quickStatus(
-        pick.home ? 'Back to your island...' : pick.worldId ? `Joining ${pick.publicName || pick.worldId}...` : this.gameMode === 'oneblock' ? 'Opening a new sky...' : 'Every world is full: making a new one...'
+        pick.home
+          ? 'Back to your island...'
+          : this.gameMode === 'plots'
+            ? pick.worldId
+              ? 'Joining a room...'
+              : 'Opening a new room...'
+            : pick.worldId
+              ? `Joining ${pick.publicName || pick.worldId}...`
+              : this.gameMode === 'oneblock'
+                ? 'Opening a new sky...'
+                : 'Every world is full: making a new one...'
       )
       const r = await this.joinWorld(target, { quick: true, label: pick.publicName || pick.worldId || '' })
       // One Block: the island is in that world, never in another (every seat taken there: rare)
@@ -1399,7 +1456,7 @@ export default class UI {
 
   /** the button's own name: One Block's is My World (back to the player's island); the other modes have no such button now */
   private quickName() {
-    return this.gameMode === 'oneblock' ? 'My World' : 'Quick Join'
+    return this.gameMode === 'oneblock' ? 'My World' : this.gameMode === 'plots' ? 'Play' : 'Quick Join'
   }
 
   /** the Quick Join button's one line while it works (its own name again when done) */
@@ -1420,7 +1477,8 @@ export default class UI {
   async quickJoinFromTitle() {
     if (this.playing || this.joining || this.quickFromTitle) return
     if (!navigator.onLine) {
-      if (this.gameMode === 'oneblock') {
+      // (One Block and Plot Build are online only)
+      if (this.gameMode === 'oneblock' || this.gameMode === 'plots') {
         this.quickSay('No internet', true)
         setTimeout(() => this.quickSay(this.quickName()), 1800)
         return
@@ -2042,6 +2100,7 @@ export default class UI {
     this.hotbar.setVisible(true)
     this.hud.setVisible(true)
     this.minimap.setShown(true)
+    this.plotButton.set(this.world.plots ? this.world.plot : -1, true)
     this.menuOpen = false
     this.control.paused = false
     this.world.paused = false
@@ -2084,8 +2143,9 @@ export default class UI {
     this.playing = false
     this.menu?.classList.remove('hidden')
     this.menu?.classList.add('start')
-    // the title starts again from the game modes
-    this.setMenuStep('mode')
+    // the title starts again from the game modes (Plot Build: its one Play button)
+    this.setMenuStep(this.gameMode === 'plots' ? 'play' : 'mode')
+    this.plotButton.set(-1, false)
     this.play && (this.play.innerHTML = 'Single Player')
     // a single player world left: what waits goes up to the account now (after its last save)
     if (this.current) void this.saving.then(() => this.cloud.flush())

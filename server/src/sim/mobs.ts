@@ -18,7 +18,7 @@ import { BALANCE } from './content/data/balance.ts'
 import { B, BLOCK_DEFS, LEAVES, LIGHT_EMIT, LIQUID, LOGS } from './blocks.ts'
 import { EFFECT_REGISTRY, ITEM_REGISTRY, LOOT_REGISTRY, MOB_DATA, rollLoot, type MobAI, type MobSpawn } from './content/index.ts'
 import { DAY_LENGTH, EYE_HEIGHT } from './constants.ts'
-import { BIOME_NAMES, GEN_VOID, biomeAt, villageAt } from './worldgen.ts'
+import { BIOME_NAMES, biomeAt, isMadeWorld, villageAt } from './worldgen.ts'
 import { houseSpots } from './villages.ts'
 import { KIND_CODE, SHAPE_KIND, SHAPE_OPEN } from './shapes.ts'
 import { DRIFT_X0, DRIFT_Z0, crystalSpots, isDrift } from './drift.ts'
@@ -2893,7 +2893,7 @@ export class MobSim {
   /** (generation version 3) townsfolk move into a village the first time a player comes near: one per house, two more by the well */
   private populate(players: SimPlayer[]) {
     const seed = this.world.seed
-    if ((this.world.genVersion ?? 1) < 3 || this.world.genVersion === GEN_VOID || seed === undefined) return
+    if ((this.world.genVersion ?? 1) < 3 || isMadeWorld(this.world.genVersion) || seed === undefined) return
     for (const p of players) {
       const v = villageAt(seed, p.x, p.z)
       if (!v || this.populated.has(v.id) || (p.x - v.x) ** 2 + (p.z - v.z) ** 2 > 80 * 80) continue
@@ -2943,7 +2943,7 @@ export class MobSim {
     const p = players[Math.floor(this.random() * players.length)]
     if (this.patrolTimer <= 0) {
       this.patrolTimer = BALANCE.visitors.patrolEvery + this.random() * BALANCE.visitors.patrolExtra
-      if (!this.peaceful && (this.world.genVersion ?? 1) >= 3 && this.world.genVersion !== GEN_VOID && this.random() < BALANCE.visitors.patrolChance) {
+      if (!this.peaceful && (this.world.genVersion ?? 1) >= 3 && !isMadeWorld(this.world.genVersion) && this.random() < BALANCE.visitors.patrolChance) {
         const s = this.surfaceSpot(p, 28, 44)
         if (s && PATROL_BIOMES.has(s.biome)) {
           const n = 2 + Math.floor(this.random() * 3)

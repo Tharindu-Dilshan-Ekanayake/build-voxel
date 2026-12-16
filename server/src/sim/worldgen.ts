@@ -24,6 +24,7 @@ import { driftLootAt, generateDrift, isDrift, isDriftChunk } from './drift.ts'
 import { generateSkylands, isSky, isSkyChunk, skyLootAt } from './skylands.ts'
 import { buildStructure, STRUCTURES_IN, STRUCTURE_REACH, WOOD_IN, type Structure, type StructureKind } from './structures.ts'
 import { VILLAGE_CELL, VILLAGE_RADIUS, buildPart, nearVillagePart, onPath, partFoundation, planVillage, type Village } from './villages.ts'
+import { LAYOUT_HALF, LOBBY_HALF, LOBBY_SPAWN, PLOT_COUNT, PLOT_GROUND_Y, PLOT_SIZE, plotAt, plotOrigin, plotSign } from './plots.ts'
 
 export { hash32, hash3, rng } from './random.ts'
 
@@ -67,6 +68,14 @@ export const GEN_LATEST = 5
  * world's seed and version everywhere (saves, the room state, the terrain worker, the map).
  */
 export const GEN_VOID = 100
+/**
+ * Plot Build's flat world (plots.ts): the lobby street in the middle, four plots on each side of it, plain
+ * grass round about; no caves, ores, trees, structures or realms. Like GEN_VOID it travels as the world's
+ * generation "version". Every generation version from GEN_VOID up is a made world, not natural land.
+ */
+export const GEN_PLOTS = 101
+/** a made world (One Block's void, Plot Build's ground): no natural land, villages, realms or gates */
+export const isMadeWorld = (gen: number | undefined) => (gen ?? 1) >= GEN_VOID
 /** y of an island's own block in a void world (players stand on it at VOID_ISLE_Y + 1) */
 export const VOID_ISLE_Y = 63
 
@@ -160,8 +169,8 @@ export const refineBiome = (b: BiomeId, h: number, t: number, m: number): BiomeI
 export const BIOME_BASE: BiomeId[] = [0, 1, 2, 3, 4, 5, 6, 7, BIOME.plains, BIOME.plains, BIOME.forest, BIOME.forest, BIOME.mountains, BIOME.snowy, BIOME.cinder_wastes, BIOME.charwood, BIOME.ash_dunes, BIOME.drift]
 
 export const biomeAt = (seed: number, x: number, z: number, gen = 1) => {
-  // the void has no land: plain weather and plains creatures everywhere
-  if (gen === GEN_VOID) return BIOME.plains as BiomeId
+  // the void has no land, Plot Build's is all one meadow-green ground: plains weather and tints everywhere
+  if (isMadeWorld(gen)) return BIOME.plains as BiomeId
   if (isCinder(x)) return (BIOME.cinder_wastes + cinderRegion(seed, x, z)) as BiomeId
   if (isDrift(z)) return BIOME.drift as BiomeId
   // the Skylands: meadow grass, weather and creatures (sim/skylands.ts)
@@ -389,6 +398,63 @@ const temps = new Float32Array(CHUNK * CHUNK)
 const humid = new Float32Array(CHUNK * CHUNK)
 const caveGrid = new Float32Array(5 * 5 * GRID_Y * 3)
 
+// ------------------------------------------------------------ Plot Build's ground (GEN_PLOTS)
+
+/** lamps along the lobby: their x (z: PLOT_LAMP_Z), clear of the signs in front of the plots */
+const PLOT_LAMP_X = [-144, -80, -16, 16, 80, 144]
+const PLOT_LAMP_Z = [-LOBBY_HALF + 3, LOBBY_HALF - 4]
+/** the signs in front of the plots, by column ("x,z" -> sign id) */
+const PLOT_SIGNS = new Map<string, number>()
+for (let i = 0; i < PLOT_COUNT; i++) {
+  const s = plotSign(i)
+  PLOT_SIGNS.set(`${s.x},${s.z}`, B.sign_0 + s.facing)
+}
+
+/** the top block of Plot Build's ground at column (x, z) (y = PLOT_GROUND_Y) */
+const plotGroundTop = (x: number, z: number): number => {
+  // a plot: plain grass, the same on every plot (builds move between plots as their chunks' edits)
+  if (plotAt(x, z) >= 0) return B.grass_block
+  // a stone brick line round each plot, flush with the ground
+  for (let i = 0; i < PLOT_COUNT; i++) {
+    const [x0, z0] = plotOrigin(i)
+    if (x >= x0 - 1 && x <= x0 + PLOT_SIZE && z >= z0 - 1 && z <= z0 + PLOT_SIZE) return B.stone_bricks
+  }
+  const inRows = Math.abs(x + 0.5) < LAYOUT_HALF - 8
+  // the lobby street: smooth stone, stone brick kerbs, a quartz star in the middle where everyone comes in
+  if (inRows && z >= -LOBBY_HALF && z < LOBBY_HALF) {
+    if (z === -LOBBY_HALF || z === LOBBY_HALF - 1) return B.stone_bricks
+    if (Math.abs(x + 0.5) + Math.abs(z + 0.5) < 10) return B.quartz_block
+    return B.smooth_stone
+  }
+  // the cross street between the middle plots
+  if (x >= -LOBBY_HALF && x < LOBBY_HALF && Math.abs(z + 0.5) < LAYOUT_HALF / 2) return x === -LOBBY_HALF || x === LOBBY_HALF - 1 ? B.stone_bricks : B.smooth_stone
+  return B.grass_block
+}
+
+/** Plot Build's flat ground: bedrock, stone, dirt, then the top block; lamps and the owners' signs in the lobby */
+const generatePlots = (cx: number, cz: number, out: Uint16Array) => {
+  out.fill(B.air)
+  const ox = cx * CHUNK
+  const oz = cz * CHUNK
+  const y0 = PLOT_GROUND_Y
+  for (let lz = 0; lz < CHUNK; lz++)
+    for (let lx = 0; lx < CHUNK; lx++) {
+      const x = ox + lx
+      const z = oz + lz
+      out[index(lx, 0, lz)] = B.bedrock
+      for (let y = 1; y < y0 - 3; y++) out[index(lx, y, lz)] = B.stone
+      for (let y = y0 - 3; y < y0; y++) out[index(lx, y, lz)] = B.dirt
+      out[index(lx, y0, lz)] = plotGroundTop(x, z)
+      const sign = PLOT_SIGNS.get(`${x},${z}`)
+      if (sign !== undefined) out[index(lx, y0 + 1, lz)] = sign
+      else if (PLOT_LAMP_Z.includes(z) && PLOT_LAMP_X.includes(x)) {
+        out[index(lx, y0 + 1, lz)] = B.lamp_post
+        out[index(lx, y0 + 2, lz)] = B.lamp_post
+        out[index(lx, y0 + 3, lz)] = B.street_lamp
+      }
+    }
+}
+
 /** version: the world's generation version (1 = before content phase 7; see GEN_LATEST) */
 export type GenOptions = { ores?: boolean; caves?: boolean; trees?: boolean; version?: number }
 /** the finer biome per column (generation version 2) */
@@ -401,6 +467,8 @@ export const generateChunk = (seed: number, cx: number, cz: number, out: Uint16A
     out.fill(B.air)
     return
   }
+  // Plot Build: the flat ground with its lobby and plots (every chunk, the far bands too)
+  if (opts.version === GEN_PLOTS) return generatePlots(cx, cz, out)
   // the far band is the Cinderlands (every generation version: never reachable on foot before)
   if (isCinderChunk(cx)) return generateCinder(seed, cx, cz, out)
   // content phase 12: the far z band is the Drift (every generation version: never reachable on foot before)
@@ -940,7 +1008,7 @@ const placeStructures = (out: Uint16Array, seed: number, cx: number, cz: number,
 
 /** the loot table of a generated chest at (x, y, z) (null: not a structure's chest) */
 export const structureLootAt = (seed: number, gen: number, x: number, y: number, z: number): string | null => {
-  if (gen === GEN_VOID) return null
+  if (isMadeWorld(gen)) return null
   if (isCinder(x)) return cinderLootAt(seed, x, y, z)
   if (isDrift(z)) return driftLootAt(seed, x, y, z)
   if (isSky(x)) return skyLootAt(seed, x, y, z)
@@ -1032,6 +1100,7 @@ const placePlants = (out: Uint16Array, seed: number, c: Ctx, cx: number, cz: num
 /** A dry, open land column near (x0, z0) to spawn on. */
 export const findSpawn = (seed: number, x0 = 0, z0 = 0, gen = 1) => {
   if (gen === GEN_VOID) return { x: x0 + 0.5, y: VOID_ISLE_Y + 1, z: z0 + 0.5 }
+  if (gen === GEN_PLOTS) return { ...LOBBY_SPAWN }
   for (let r = 0; r <= 512; r += 4) {
     const steps = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / 4)
     for (let s = 0; s < steps; s++) {
@@ -1075,7 +1144,7 @@ const treesAround = (seed: number, x: number, z: number, r: number) => {
 
 /** a dry, open, green spot at (x, z) or null; `woods`: in thick green woodland with trees all round */
 export const spawnSpot = (seed: number, x: number, z: number, gen: number, woods: boolean) => {
-  if (gen === GEN_VOID) return null
+  if (isMadeWorld(gen)) return null
   const b = biomeAt(seed, x, z, gen)
   if (woods ? !WOODLAND.has(b) : !GREEN.has(b)) return null
   const h = terrainHeight(seed, x, z)
@@ -1102,6 +1171,8 @@ export const spawnSpot = (seed: number, x: number, z: number, gen: number, woods
 export const findWorldSpawn = (seed: number, gen = 1) => {
   // One Block: on the first island's block
   if (gen === GEN_VOID) return { x: 0.5, y: VOID_ISLE_Y + 1, z: 0.5 }
+  // Plot Build: the middle of the lobby
+  if (gen === GEN_PLOTS) return { ...LOBBY_SPAWN }
   for (const [woods, far] of [[true, 640], [false, 768]] as const)
     for (let r = 0; r <= far; r += 8) {
       const steps = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / 8)

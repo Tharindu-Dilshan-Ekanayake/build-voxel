@@ -60,7 +60,7 @@ export const ACTIONS: ActionInfo[] = [
   { id: 'trade', name: 'Trade (near a trader)', group: 'Game', def: 'KeyR' },
   { id: 'goalSkip', name: 'Skip This Goal (Survival)', group: 'Game', def: 'KeyG' },
   { id: 'goalGuide', name: 'Goal Guide On / Off', group: 'Game', def: 'KeyY' },
-  { id: 'isleHome', name: 'Home (One Block)', group: 'Game', def: 'KeyH' },
+  { id: 'isleHome', name: 'Go to My Plot', group: 'Game', def: 'KeyH' },
   { id: 'islePhases', name: 'Phases (One Block)', group: 'Game', def: 'KeyJ' },
   { id: 'isleIslands', name: 'Islands and Team (One Block)', group: 'Game', def: 'KeyK' },
   // Creative's sun / moon: the night comes (and stays: the lights shine), or the morning

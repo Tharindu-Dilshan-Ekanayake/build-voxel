@@ -93,7 +93,8 @@ import { BEACON_BASE, BEACON_EFFECTS, BEACON_NEEDS } from './content/data/drift.
 import { isRail, shapeRail } from './rails.ts'
 import { findRecipe } from './crafting.ts'
 import { EYE_HEIGHT } from './constants.ts'
-import { BIOME, GEN_VOID, biomeAt, findSpawn, findWorldSpawn, structureLootAt, villageAt } from './worldgen.ts'
+import { BIOME, biomeAt, findSpawn, findWorldSpawn, isMadeWorld, structureLootAt, villageAt } from './worldgen.ts'
+import { PLOT_SIZE, plotAt, plotOrigin, type Plots } from './plots.ts'
 import { VILLAGE_RADIUS } from './villages.ts'
 import { PROFESSIONS, nextLevelXp, offersOf, tradeDone, tradeList, tradePrice, type Offer } from './townsfolk.ts'
 import { LEVEL_XP } from './content/data/townsfolk.ts'
@@ -401,11 +402,12 @@ export class GameSession {
     const monsters = knobNumber(this.knobs, 'monsterSpawns')
     const hostile = Math.round(c.maxHostile * monsters)
     const passive = Math.round(c.maxPassive * knobNumber(this.knobs, 'animalSpawns'))
-    this.sim.options.maxHostile = hostile
-    this.sim.options.maxPassive = passive
+    // Plot Build: no creatures at all (they would wander onto other players' plots)
+    this.sim.options.maxHostile = this.plots ? 0 : hostile
+    this.sim.options.maxPassive = this.plots ? 0 : passive
     // the world's monsters together grow with each player's share, but never past the per-model instance
     // budget with the animals (64: balance.ts checks the defaults the same way)
-    this.sim.options.hostilePerWorld = Math.max(hostile, Math.min(Math.round(c.hostilePerWorld * monsters), 64 - passive))
+    this.sim.options.hostilePerWorld = this.plots ? 0 : Math.max(hostile, Math.min(Math.round(c.hostilePerWorld * monsters), 64 - passive))
   }
   /**
    * may this player be hurt by another player (or their pet) now? Never in a Peaceful world, nor in
@@ -431,6 +433,13 @@ export class GameSession {
   time = START_TIME
   /** One Block mode (a GEN_VOID world): the islands (null in other worlds; ensureIsland / loadOneBlock make it) */
   oneBlock: OneBlock | null = null
+  /**
+   * Plot Build (a GEN_PLOTS world, plots.ts): who owns which plot. Set before anything else (null in other
+   * worlds). Players touch only their own plot, and nothing in the world changes outside the plots: water,
+   * pistons, explosions and fire stop at a plot's edge, so the lobby and the other plots stay as they are.
+   * No creatures come (none are spawned) and nobody can hurt anybody (the room makes the world Peaceful).
+   */
+  plots: Plots | null = null
   /** island blocks taken some other way than a break (blown up, pushed, washed away): owner -> world time it comes back */
   private isleRegen = new Map<string, number>()
   /** a new phase's monsters still to come, one by one (world time each comes) */
@@ -498,6 +507,8 @@ export class GameSession {
   }
 
   private setBlock(x: number, y: number, z: number, id: number, silent = false) {
+    // Plot Build: nothing changes outside the plots (flowing water, pistons, blasts stop at a plot's edge)
+    if (this.plots && plotAt(x, z) < 0) return
     const old = this.world.getBlock(x, y, z)
     this.world.setBlock(x, y, z, id)
     // content phase 12: star beacons and tide hearts are watched
@@ -877,7 +888,35 @@ export class GameSession {
     const dx = p.x - (x + 0.5)
     const dy = p.y - (y + 0.5)
     const dz = p.z - (z + 0.5)
-    return !p.dead && dx * dx + dy * dy + dz * dz <= MAX_REACH * MAX_REACH && this.isleLets(p, x, z)
+    return !p.dead && dx * dx + dy * dy + dz * dz <= MAX_REACH * MAX_REACH && this.isleLets(p, x, z) && this.plotLets(p, x, z)
+  }
+
+  /** Plot Build: a player builds, breaks, opens and uses things only on their own plot */
+  plotLets(p: SimPlayer, x: number, z: number) {
+    return !this.plots || this.plots.mayEdit(p.id, x, z)
+  }
+
+  /**
+   * Plot Build: plot i is let go or handed to someone new: what the session keeps about places on it
+   * (signs, chests, furnaces, alembics, crops, drying moss) is forgotten. Its blocks are the room's to
+   * reset (chunk edits); call loadCrops after putting a build on it.
+   */
+  forgetPlot(i: number) {
+    const [x0, z0] = plotOrigin(i)
+    const on = (key: string) => {
+      const c = key.split(',')
+      const x = Number(c[0])
+      const z = Number(c[2])
+      return x >= x0 && x < x0 + PLOT_SIZE && z >= z0 && z < z0 + PLOT_SIZE
+    }
+    for (const key of [...this.signs.signs.keys()]) if (on(key)) this.signs.remove(key)
+    for (const key of [...this.chests.chests.keys()]) if (on(key)) this.chests.remove(key)
+    for (const key of [...this.furnaces.furnaces.keys()]) if (on(key)) this.furnaces.remove(key)
+    for (const key of [...this.brewing]) if (on(key)) this.brewing.delete(key)
+    for (const key of [...this.crops]) if (on(key)) this.crops.delete(key)
+    for (const key of [...this.drying.keys()]) if (on(key)) this.drying.delete(key)
+    for (const key of [...this.thirsty]) if (on(key)) this.thirsty.delete(key)
+    for (const key of [...this.decay.keys()]) if (on(key)) this.decay.delete(key)
   }
 
   /**
@@ -1006,8 +1045,8 @@ export class GameSession {
     if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !this.inReach(p, x, y, z)) return null
     const gate = this.world.getBlock(x, y, z)
     if (gate !== B.ember_gate && gate !== B.drift_gate && gate !== B.sky_gate) return null
-    // One Block: the realms are as empty as the rest of the void, the gates stay quiet
-    if (gen === GEN_VOID) return null
+    // One Block: the realms are as empty as the rest of the void, the gates stay quiet (Plot Build: no realms either)
+    if (isMadeWorld(gen)) return null
     const get = (bx: number, by: number, bz: number) => (this.world.probe ? this.world.probe(bx, by, bz) : this.world.getBlock(bx, by, bz))
     let dest: { x: number; y: number; z: number } | null
     // content phase 12: a Drift Gate goes to the Drift's main island, and from the Drift back to the world's
@@ -1267,6 +1306,8 @@ export class GameSession {
   trample(p: SimPlayer, x: number, y: number, z: number) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || p.dead) return false
     if (Math.abs(p.x - (x + 0.5)) > 1 || Math.abs(p.z - (z + 0.5)) > 1 || Math.abs(p.y - (y + 1)) > 1.5) return false
+    // Plot Build: nobody tramples the crops on someone else's plot
+    if (!this.plotLets(p, x, z)) return false
     if (!isFarmland(this.world.getBlock(x, y, z))) return false
     this.setBlock(x, y, z, B.dirt)
     this.popUnsupported(x, y + 1, z)
@@ -2650,7 +2691,7 @@ export class GameSession {
   /** (once a second) a player with an Ill Omen who walks into a village where folk live brings a raid on it */
   private omens() {
     const seed = this.world.seed
-    if ((this.world.genVersion ?? 1) < 3 || this.world.genVersion === GEN_VOID || seed === undefined) return
+    if ((this.world.genVersion ?? 1) < 3 || isMadeWorld(this.world.genVersion) || seed === undefined) return
     for (const q of this.players) {
       if (q.dead) continue
       const inv = this.inventories(q.id)

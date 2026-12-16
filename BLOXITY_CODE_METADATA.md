@@ -1,11 +1,11 @@
 ---
 gameSlug: minebuild
 hostingId: minebuild
-canDie: true
+canDie: false
 hasScore: false
 gameplayAds: false
 screens: [menu, lobby, panel, gameplay]
-roomSize: 25
+roomSize: 8
 sdk: https://sdk.bloxity.io/legion-sdk.min.js
 ---
 
@@ -15,10 +15,14 @@ Answers the integration needs from the developer. hasScore was read from the
 code (a sandbox with no score of any kind); change it here and in the code if
 the design changes.
 
-- **canDie: true** - survival mode: fall damage, starvation, drowning, lava,
-  cactus, mobs. On death the
-  game shows its own centred death UI and calls `Legion.SDK.deathScreen.show()`;
-  the Respawn button follows Boxity's countdown ([ui/hud](client/src/ui/hud/index.ts)).
+- **canDie: false** - the game is Plot Build only: every room is creative, with
+  no damage, hunger or hostile mobs, so players never die. (The old survival
+  death UI in [ui/hud](client/src/ui/hud/index.ts) is still in the code but is
+  never reached.)
+- **roomSize: 8** - one room is 8 players, one 64 x 64 plot each
+  ([sim/plots.ts](server/src/sim/plots.ts)). A player builds only on their own
+  plot; the build is saved to their account and pasted onto whatever plot they
+  get next time.
 - **hasScore: false** - a creative sandbox with no points, time or kills, so
   no leaderboards are declared. If a score is added later, declare the boards
   once with `Legion.SDK.leaderboard.define([...])` right after init in

@@ -4701,3 +4701,51 @@ body.mobile.portrait .toast { top: max(28%, calc(206px + var(--safe-t, 0px) + 46
 body.mobile:not(.portrait) .hud-notes { max-width: 34vw; top: 58px; }
 body.mobile:not(.portrait) .goal-hud em { display: none; }
 body.mobile:not(.portrait):has(> .fps:not(.hidden)) .hud-notes { top: 94px; }
+
+/* ---- Plot Build: the game's one mode (2026-12-16) ---- */
+/* the title is one Play button (Quick Join, straight into a room's lobby): the other modes and their
+   screens are not offered any more */
+body.plot-game .mode-pick,
+body.plot-game .mode-back,
+body.plot-game .menu.start #multiplayer,
+body.plot-game .menu.start #play,
+body.plot-game .menu.start #private-server,
+body.plot-game #feature,
+body.plot-game #feats,
+body.plot-game #invite-btn,
+body.plot-game #invite-friend { display: none; }
+body.plot-game .menu.start:not(.oneblock-mode) #quick-join { display: flex; }
+/* the My Plot button (ui/plot): top left, clear of the minimap and the touch buttons (top right) */
+.plot-home {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top, 0px));
+  left: calc(10px + env(safe-area-inset-left, 0px));
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px 4px;
+  font-family: 'Pixelify Sans', Avenir, Helvetica, Arial, sans-serif;
+  font-size: 0.9rem;
+  color: #fff;
+  text-shadow: 1px 1px 0 #1d4a14;
+  background: linear-gradient(#5fc23f, #3e8f2a);
+  border: 2px solid;
+  border-color: #9be87c #24581a #24581a #9be87c;
+  box-shadow: 0 0 0 2px #111;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  user-select: none;
+}
+.plot-home:active { transform: translateY(1px); }
+.plot-home.hidden { display: none; }
+.plot-home b { color: #fff6a8; }
+/* a little house */
+.plot-home-icon {
+  width: 14px;
+  height: 12px;
+  background: #fff;
+  clip-path: polygon(50% 0, 100% 45%, 86% 45%, 86% 100%, 14% 100%, 14% 45%, 0 45%);
+}
+body.mobile .plot-home { font-size: 0.8rem; padding: 4px 8px 3px; }

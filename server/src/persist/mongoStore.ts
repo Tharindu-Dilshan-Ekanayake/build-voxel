@@ -27,12 +27,13 @@ import {
   type PlayerRecord,
   type PlayerWorldEntry,
   type PlayerWorldPatch,
+  type PlotRecord,
   type QueueEntry,
   type Store,
   type WorldRecord,
   type WorldSummary
 } from './types.ts'
-import { worldDifficultyOf, worldModeOf } from './types.ts'
+import { cleanPlotRecord, worldDifficultyOf, worldModeOf } from './types.ts'
 import { cleanDaily, type DailyRecord } from '../sim/daily.ts'
 
 type ChunkDoc = { _id: string; w: string; x: number; z: number; e: Binary }
@@ -96,6 +97,8 @@ const dataAtOf = (d: Pick<SaveDoc, 'deleted' | 'dataAt' | 'updatedAt'>) => (d.de
 const saveItemOf = (d: SaveDoc): AccountSaveItem => ({ id: d.i, meta: d.meta, updatedAt: d.updatedAt, dataAt: dataAtOf(d), size: d.size, ...(d.deleted ? { deleted: true } : {}) })
 /** fc: friend code; fby: the account whose code this one entered; ffr: friends who entered fc; fow / fpd: jade owed / handed out */
 type AccountDoc = { _id: string; daily?: DailyRecord; gx?: Date; fc?: string; fby?: string; ffr?: number; fow?: number; fpd?: number }
+/** Plot Build: a player's build (_id: their key); b: the plot's packed edits; gx: a guest's expiry */
+type PlotDoc = { _id: string; b: Binary; s?: unknown; c?: unknown; row?: number; updatedAt: number; gx?: Date }
 const DUPLICATE = 11000
 const isDuplicate = (e: unknown) => (e as { code?: number })?.code === DUPLICATE
 type QueueDoc = { _id: string; w: string; k: string; member: boolean; since: number; seen: number; offerUntil: number }
@@ -143,6 +146,7 @@ export class MongoStore implements Store {
     this.accounts = client.db(worlds.dbName).collection<AccountDoc>('mc_accounts')
     this.saves = client.db(worlds.dbName).collection<SaveDoc>('mc_saves')
     this.saveParts = client.db(worlds.dbName).collection<SavePartDoc>('mc_save_parts')
+    this.plots = client.db(worlds.dbName).collection<PlotDoc>('mc_plots')
     this.worlds = worlds
     this.chunks = chunks
     this.chests = chests
@@ -160,6 +164,7 @@ export class MongoStore implements Store {
   private presence: Collection<PresenceDoc>
   private saves: Collection<SaveDoc>
   private saveParts: Collection<SavePartDoc>
+  private plots: Collection<PlotDoc>
 
   static async connect(uri: string, dbName?: string) {
     const client = new MongoClient(uri, { serverSelectionTimeoutMS: 8000 })
@@ -195,6 +200,8 @@ export class MongoStore implements Store {
     const parts = db.collection<SavePartDoc>('mc_save_parts')
     await parts.createIndex({ s: 1 })
     await parts.createIndex({ at: 1 }, { expireAfterSeconds: 86400 })
+    // Plot Build: a guest's build goes by itself once unplayed for GUEST_KEEP_MS (an account's stays)
+    await db.collection<PlotDoc>('mc_plots').createIndex({ gx: 1 }, { expireAfterSeconds: 0 })
     return new MongoStore(client, worlds, chunks, chests, players, queue, presence)
   }
 
@@ -449,6 +456,16 @@ export class MongoStore implements Store {
   async loadDaily(key: string) {
     const d = await this.accounts.findOne({ _id: key }, { projection: { daily: 1 } })
     return cleanDaily(d?.daily)
+  }
+
+  async loadPlot(key: string) {
+    const d = await this.plots.findOne({ _id: key })
+    return d ? cleanPlotRecord({ build: bytesOf(d.b), signs: d.s, chests: d.c, row: d.row, updatedAt: d.updatedAt }) : null
+  }
+
+  async savePlot(key: string, rec: PlotRecord) {
+    const doc = { b: binaryOf(rec.build), s: rec.signs ?? [], c: rec.chests ?? [], updatedAt: rec.updatedAt, ...(rec.row !== undefined ? { row: rec.row } : {}), ...keepFor(key) }
+    await this.plots.updateOne({ _id: key }, { $set: doc }, { upsert: true })
   }
 
   async saveDaily(key: string, rec: DailyRecord) {

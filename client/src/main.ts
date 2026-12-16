@@ -33,7 +33,7 @@ import { MIDNIGHT, SUN_SETS, daylight, isDaytime, timeOfDay } from '../../server
 import GameWorld from './world'
 import { setBlockIconPainter, warmIcons } from './items'
 import { quality } from './bloxity/quality'
-import { setHeldModels } from './bloxity/avatar'
+import { avatarWarmKit, setHeldModels } from './bloxity/avatar'
 import { options } from './ui/options/store'
 
 // the UI font: Pixelify Sans (SIL Open Font License 1.1), ~8 KB woff2 for Latin
@@ -675,7 +675,11 @@ ui.warmShaders = () => {
   // draws with them, so the GPU copy made here is the final one
   paintAtlas()
   hand.setWarm(true)
+  // (and the other players' avatars, which arrive later: their kinds of mesh, in the same compile)
+  const avatars = avatarWarmKit()
+  scene.add(avatars)
   warmTerrain(renderer, scene, camera)
+  scene.remove(avatars)
   hand.setWarm(false)
 }
 

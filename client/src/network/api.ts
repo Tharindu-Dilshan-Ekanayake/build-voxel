@@ -24,7 +24,7 @@ export const apiBase = () => (HOSTING_ID ? `https://${HOSTING_ID}.host.bloxity.i
 /** a world as everyone sees it */
 export type WorldInfo = { worldId: string; publicName: string; online: number; mode?: GameMode; difficulty?: Difficulty }
 /** a listed world's game mode (servers from before creative send none: survival) */
-export const modeOfWorld = (w: { mode?: string }): GameMode => (w.mode === 'creative' || w.mode === 'oneblock' ? w.mode : 'survival')
+export const modeOfWorld = (w: { mode?: string }): GameMode => (w.mode === 'creative' || w.mode === 'oneblock' || w.mode === 'plots' ? w.mode : 'survival')
 /** a listed world's difficulty (only Survival worlds can be Peaceful; older servers send none: normal) */
 export const difficultyOfListed = (w: { mode?: string; difficulty?: string }): Difficulty =>
   modeOfWorld(w) === 'survival' ? difficultyOf(w.difficulty) : 'normal'

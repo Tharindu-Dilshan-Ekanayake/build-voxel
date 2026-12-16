@@ -26,7 +26,8 @@
 import { createEndpoint } from 'colyseus'
 import { deviceGuestKey, verifyGameTokenCached } from '../bloxity/auth.ts'
 import { DEFAULT_WORLD, getStore, newInviteCode, worldDifficultyOf, worldModeOf, WORLD_ID_RE, type PlayerWorldPatch, type WorldSummary } from '../persist/index.ts'
-import { GEN_LATEST, GEN_VOID } from '../sim/worldgen.ts'
+import { GEN_LATEST, GEN_PLOTS, GEN_VOID } from '../sim/worldgen.ts'
+import { PLOT_COUNT } from '../sim/plots.ts'
 import { START_TIME } from '../sim/time.ts'
 import {
   ACTIVE_MS,
@@ -234,17 +235,20 @@ const oneBlockHome = async (store: MenuStore, keys: (string | null)[], hint: str
 /** Quick Play's pick: the busiest active world of `mode` with a free public seat and no queue, or { create: true } */
 const busiest = async (store: MenuStore, mode: ReturnType<typeof worldModeOf>, exclude: Set<string>) => {
   const now = Date.now()
+  // Plot Build: PLOT_COUNT seats a room (a plot each), none reserved
+  const seats = mode === 'plots' ? PLOT_COUNT : PUBLIC_SEATS
+  const max = mode === 'plots' ? PLOT_COUNT : MAX_ONLINE
   // active worlds with a free public seat; a world with a queue is full for newcomers
-  const open = (await store.activeWorlds(now - ACTIVE_MS, BROWSE_SCAN)).filter(w => !w.private && w.mode === mode && !exclude.has(w.worldId) && w.online < PUBLIC_SEATS)
+  const open = (await store.activeWorlds(now - ACTIVE_MS, BROWSE_SCAN)).filter(w => !w.private && w.mode === mode && !exclude.has(w.worldId) && w.online < seats)
   const queues = open.length ? await store.queueCounts(open.map(w => w.worldId), now) : new Map<string, number>()
   const pick = open.filter(w => !queues.get(w.worldId)).sort((a, b) => b.online - a.online || b.lastActiveAt - a.lastActiveAt)[0]
-  return pick ? { maxOnline: MAX_ONLINE, publicSeats: PUBLIC_SEATS, ...publicWorld(pick) } : { maxOnline: MAX_ONLINE, publicSeats: PUBLIC_SEATS, create: true as const }
+  return pick ? { maxOnline: max, publicSeats: seats, ...publicWorld(pick) } : { maxOnline: max, publicSeats: seats, create: true as const }
 }
 
 const quickPlay = createEndpoint('/api/quickplay', { method: 'GET' }, async ctx => {
   const exclude = new Set(queryList(ctx as Ctx, 'exclude'))
-  // the game mode chosen on the title: only worlds of that mode
-  const mode = worldModeOf(queryList(ctx as Ctx, 'mode')[0])
+  // Plot Build is the game's one mode (the user, 2026-12-16): only its rooms, whatever an old page asks for
+  const mode = worldModeOf('plots')
   try {
     return json(200, await busiest(await getStore(), mode, exclude))
   } catch (e) {
@@ -383,7 +387,7 @@ const reserve = createEndpoint('/api/worlds/reserve', { method: 'POST' }, async 
       const ok = await store.createWorldRecord(id, {
         seed: Math.random(),
         // One Block: the void (its islands are made as players come)
-        gen: mode === 'oneblock' ? GEN_VOID : GEN_LATEST,
+        gen: mode === 'oneblock' ? GEN_VOID : mode === 'plots' ? GEN_PLOTS : GEN_LATEST,
         time: START_TIME,
         furnaces: [],
         mobs: [],

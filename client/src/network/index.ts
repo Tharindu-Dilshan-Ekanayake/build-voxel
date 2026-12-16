@@ -49,6 +49,8 @@ export type Welcome = {
   invite?: string
   /** One Block: the player's island */
   isle?: IslandView | null
+  /** Plot Build: the player's own plot (0 .. PLOT_COUNT - 1; -1: none) */
+  plot?: number
 }
 
 /**
@@ -215,6 +217,10 @@ export default class Network {
   onAttach?: () => void
   /** edits of the chunks we asked for (packChunkSet buffer) */
   onChunkEdits?: (buf: Uint8Array) => void
+  /** Plot Build: a plot's chunks changed as a whole (handed to a player with their build, or let go): packChunkSet */
+  onPlotReset?: (buf: Uint8Array) => void
+  /** Plot Build: the player's own plot (from each welcome: a rejoin may give another one) */
+  onPlot?: (plot: number) => void
   /** connected again after a drop / sign-in: the world must be streamed again (edits may have changed) */
   onReattach?: (seed: number, gen: number) => void
 
@@ -436,6 +442,7 @@ export default class Network {
     room.onMessage('isle_invite', (m: { from?: unknown; name?: unknown }) => m && typeof m.from === 'string' && this.onIsleInvite?.(m.from, String(m.name ?? 'A player')))
     room.onMessage('isle_list', (m: IsleList) => m && Array.isArray(m.top) && Array.isArray(m.here) && this.onIsleList?.(m))
     room.onMessage('chunk_edits', (buf: Uint8Array) => this.onChunkEdits?.(buf))
+    room.onMessage('plot_reset', (buf: Uint8Array) => this.onPlotReset?.(buf))
     room.onMessage('hurt', (m: { amount: number; x: number; z: number; blocked?: boolean; tap?: boolean }) =>
       this.onHurt?.(m.amount, m.x, m.z, !!m.blocked, !!m.tap)
     )
@@ -479,6 +486,7 @@ export default class Network {
       } else this.onChest?.(m.key, m.slots)
     })
     room.onMessage('welcome', (w: Welcome) => {
+      if (w && typeof w.plot === 'number') this.onPlot?.(w.plot)
       if (this.welcomeWaiter) this.welcomeWaiter(w)
       // a rejoin (dropped, or signed in mid-game): the island panel as the server has it now
       else if (w && 'isle' in w) this.onIsland?.(w.isle ?? null, null)
