@@ -28,21 +28,16 @@ const NEVER_MS = 30000
 const FADE_MS = 350
 
 const TIPS = [
-  'Tip: torches keep monsters from spawning near you',
+  'Tip: your plot is yours alone: nobody else can build on it or break your builds',
+  'Tip: everything you build on your plot is saved to your account',
+  'Tip: My Plot takes you straight back to your own plot',
+  'Tip: the inventory has every block in the game',
+  'Tip: double-tap Jump to fly',
   'Tip: sneak at an edge and you will not fall off',
-  'Tip: sleep in a bed to skip the night and set your respawn point',
-  'Tip: an Ember Gate leads to the Cinderlands',
-  'Tip: jade buys almost anything in a village',
-  'Tip: a townsperson takes the work of a workstation near them',
-  'Tip: a thunderstorm is dark enough for monsters, even by day',
-  "Tip: beware the banner on a marauder's back",
-  'Tip: a gilded apple and a splash of Frailty can cure a hollow townsperson',
-  'Tip: Thirsty Moss drinks up water you poured, but never the sea',
-  'Tip: come back each day: the daily gift grows with your streak',
-  'Tip: a Sky Gate (obsidian, feathers, a diamond) leads to the Skylands',
-  'Tip: a full set of skymond armour lets you glide and fall softly',
-  'Tip: a full set of cinderinum armour shrugs off fire and lava',
-  'Tip: bare dirt in the sun turns green, faster beside grass'
+  'Tip: levers, buttons and pressure plates power doors, lamps and pistons',
+  'Tip: bring the night with the moon button and see your lights shine',
+  'Tip: rails and a cart make a ride round your plot',
+  'Tip: chat with the other builders in your room'
 ]
 
 export default class EnterScreen {

@@ -34,7 +34,6 @@ import {
   type WorldSummary
 } from './types.ts'
 import { cleanPlotRecord, worldDifficultyOf, worldModeOf } from './types.ts'
-import { cleanDaily, type DailyRecord } from '../sim/daily.ts'
 
 type ChunkDoc = { _id: string; w: string; x: number; z: number; e: Binary }
 type ChestDoc = { _id: string; w: string; k: string; s: unknown[] }
@@ -96,7 +95,7 @@ const binaryOf = (u: Uint8Array) => new Binary(Buffer.from(u.buffer, u.byteOffse
 const dataAtOf = (d: Pick<SaveDoc, 'deleted' | 'dataAt' | 'updatedAt'>) => (d.deleted ? d.updatedAt : (d.dataAt ?? d.updatedAt))
 const saveItemOf = (d: SaveDoc): AccountSaveItem => ({ id: d.i, meta: d.meta, updatedAt: d.updatedAt, dataAt: dataAtOf(d), size: d.size, ...(d.deleted ? { deleted: true } : {}) })
 /** fc: friend code; fby: the account whose code this one entered; ffr: friends who entered fc; fow / fpd: jade owed / handed out */
-type AccountDoc = { _id: string; daily?: DailyRecord; gx?: Date; fc?: string; fby?: string; ffr?: number; fow?: number; fpd?: number }
+type AccountDoc = { _id: string; gx?: Date; fc?: string; fby?: string; ffr?: number; fow?: number; fpd?: number }
 /** Plot Build: a player's build (_id: their key); b: the plot's packed edits; gx: a guest's expiry */
 type PlotDoc = { _id: string; b: Binary; s?: unknown; c?: unknown; row?: number; updatedAt: number; gx?: Date }
 const DUPLICATE = 11000
@@ -453,11 +452,6 @@ export class MongoStore implements Store {
     await this.queue.deleteOne({ _id: `${worldId}:${key}` })
   }
 
-  async loadDaily(key: string) {
-    const d = await this.accounts.findOne({ _id: key }, { projection: { daily: 1 } })
-    return cleanDaily(d?.daily)
-  }
-
   async loadPlot(key: string) {
     const d = await this.plots.findOne({ _id: key })
     return d ? cleanPlotRecord({ build: bytesOf(d.b), signs: d.s, chests: d.c, row: d.row, updatedAt: d.updatedAt }) : null
@@ -466,10 +460,6 @@ export class MongoStore implements Store {
   async savePlot(key: string, rec: PlotRecord) {
     const doc = { b: binaryOf(rec.build), s: rec.signs ?? [], c: rec.chests ?? [], updatedAt: rec.updatedAt, ...(rec.row !== undefined ? { row: rec.row } : {}), ...keepFor(key) }
     await this.plots.updateOne({ _id: key }, { $set: doc }, { upsert: true })
-  }
-
-  async saveDaily(key: string, rec: DailyRecord) {
-    await this.accounts.updateOne({ _id: key }, { $set: { daily: rec, ...keepFor(key) } }, { upsert: true })
   }
 
   async friendInfo(key: string): Promise<FriendInfo> {

@@ -39,7 +39,6 @@ import { cleanPlotRecord, worldDifficultyOf, worldModeOf } from './types.ts'
 
 /** Invite a friend, in accounts/<key>.json (see Store.friendInfo) */
 type FriendRecord = { code: string; by: string; friends: number; owed: number; paid: number }
-import { cleanDaily, type DailyRecord } from '../sim/daily.ts'
 
 /** saves/<key>/<id>.json */
 type SaveFile = { meta: AccountSaveMeta; updatedAt: number; size: number; gz: boolean; device: string; upload: string; parts: number; deleted?: boolean; renamedAt?: number; dataAt?: number }
@@ -442,21 +441,11 @@ export class FileStore implements Store {
     })
   }
 
-  /** accounts/<key>.json: what an account keeps across worlds (the daily reward) */
+  /** accounts/<key>.json: what an account keeps across worlds (Invite a friend) */
   private accountPath(key: string) {
     return join(this.dir, 'accounts', `${safe(key)}.json`)
   }
 
-  loadDaily(key: string) {
-    return this.serial(async () => cleanDaily((await this.read<{ daily?: unknown }>(this.accountPath(key)))?.daily))
-  }
-
-  saveDaily(key: string, rec: DailyRecord) {
-    return this.serial(async () => {
-      const old = (await this.read<Record<string, unknown>>(this.accountPath(key))) ?? {}
-      await this.write(this.accountPath(key), { ...old, daily: rec })
-    })
-  }
 
   /** plots/<key>.json: a player's Plot Build build (the edits base64) */
   private plotPath(key: string) {

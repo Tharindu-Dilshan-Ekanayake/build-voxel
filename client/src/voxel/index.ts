@@ -101,6 +101,36 @@ const drawSections = (m: THREE.Mesh | null, lo: number, hi: number) => {
   m.geometry.setDrawRange(bands[lo], bands[hi + 1] - bands[lo])
 }
 
+/** the triangles a region mesh draws now (its draw range: cave culling leaves some sections out) */
+const drawnTriangles = (m: THREE.Mesh | null) => {
+  if (!m || !m.visible) return 0
+  const g = m.geometry
+  const n = g.drawRange.count === Infinity ? (g.index?.count ?? 0) : g.drawRange.count
+  return n / 3
+}
+/** the 8 looks round the camera the busiest view is taken over (one sum each, reused) */
+const LOOKS = 8
+const lookSums = new Float64Array(LOOKS)
+const REGION_HALF = (REGION * CHUNK) / 2
+const REGION_CORNER = REGION_HALF * Math.SQRT2
+/** where busiestView looks from (module-level, so its region callback is made once, not per call) */
+const lookFrom = { x: 0, z: 0, reach: 0 }
+const addToLooks = (region: Region, rk: number) => {
+  const t = drawnTriangles(region.opaque) + drawnTriangles(region.cutout) + drawnTriangles(region.water)
+  if (!t) return
+  const dx = (Math.floor(rk / 65536) - 32768) * REGION * CHUNK + REGION_HALF - lookFrom.x
+  const dz = ((rk % 65536) - 32768) * REGION * CHUNK + REGION_HALF - lookFrom.z
+  const d = Math.hypot(dx, dz)
+  // how wide the region looks from here (all round when the camera is in or by it)
+  const spread = d <= REGION_CORNER ? Math.PI : Math.asin(REGION_CORNER / d)
+  const a = Math.atan2(dx, dz)
+  for (let k = 0; k < LOOKS; k++) {
+    let off = Math.abs(a - (k * 2 * Math.PI) / LOOKS) % (2 * Math.PI)
+    if (off > Math.PI) off = 2 * Math.PI - off
+    if (off <= lookFrom.reach + spread) lookSums[k] += t
+  }
+}
+
 export default class VoxelTerrain {
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     this.scene = scene
@@ -730,6 +760,24 @@ export default class VoxelTerrain {
       drawSections(region.cutout, lo, hi)
       drawSections(region.water, lo, hi)
     })
+  }
+
+  /**
+   * The triangles of the busiest way the camera could turn from (x, z): 8 looks round, each its
+   * horizontal field of view (halfFov, radians) widened by half the step between looks, so whatever
+   * the turn, no view holds more. A region round the camera counts in every look. The triangle guard
+   * (main.ts) keeps this within the budget, not only the view of the moment: a turn towards a busy
+   * build never draws past it. Called a few times a second (no allocation).
+   */
+  busiestView(x: number, z: number, halfFov: number) {
+    lookSums.fill(0)
+    lookFrom.x = x
+    lookFrom.z = z
+    lookFrom.reach = Math.min(Math.PI, halfFov + Math.PI / LOOKS)
+    this.regions.forEach(addToLooks)
+    let most = 0
+    for (let k = 0; k < LOOKS; k++) if (lookSums[k] > most) most = lookSums[k]
+    return most
   }
 
   /** a chunk lost its mesh (the worker hears it too, and updates its region) */

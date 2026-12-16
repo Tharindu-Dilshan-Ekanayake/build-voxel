@@ -8,7 +8,6 @@
 import type { FurnaceData } from '../sim/furnace.ts'
 import type { Waypoint } from '../sim/waypoints.ts'
 import type { SavedMob } from '../sim/mobs.ts'
-import type { DailyRecord } from '../sim/daily.ts'
 import { difficultyOf, type Difficulty } from '../sim/difficulty.ts'
 
 export type WorldRecord = {
@@ -287,9 +286,6 @@ export interface Store {
   playPing(id: string, now: number): Promise<void>
   /** how many different ids pinged since `since` (ms) */
   playersSince(since: number): Promise<number>
-  /** an account's daily-reward record (across worlds); null when it never claimed one */
-  loadDaily(key: string): Promise<DailyRecord | null>
-  saveDaily(key: string, rec: DailyRecord): Promise<void>
   /** Plot Build: a player's build (null when they never built) */
   loadPlot(key: string): Promise<PlotRecord | null>
   savePlot(key: string, rec: PlotRecord): Promise<void>

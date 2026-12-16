@@ -15,8 +15,6 @@ import * as THREE from 'three'
 import PointerLockControls from './pointerLock'
 import Player, { Mode } from '../player'
 import VoxelTerrain from '../voxel'
-import { GEN_VOID } from '../../../server/src/sim/worldgen.ts'
-import { ISLE_ZONE, ISLE_Y } from '../../../server/src/sim/oneblock.ts'
 import BlockHighlight from '../voxel/highlight'
 import Audio from '../audio'
 import { isMobile } from '../utils'
@@ -52,13 +50,11 @@ import { BIG_PART, KIND_CODE, SHAPE_FACING, SHAPE_KIND, SHAPE_OPEN, SHAPE_TOP, W
 import { CIRCUIT_KIND, circuitPlace } from '../../../server/src/sim/circuits.ts'
 import { isRail } from '../../../server/src/sim/rails.ts'
 import { enchLevel, protectionFactor, skySet, wornLevel } from '../../../server/src/sim/enchant.ts'
-import { isAnvil, isGrindstone } from '../../../server/src/sim/session.ts'
 import { effectLevel, jumpBonus, miningFactor, speedFactor } from '../../../server/src/sim/effects.ts'
 import { EYE_HEIGHT, PLAYER_HALF_WIDTH, PLAYER_HEIGHT } from '../../../server/src/sim/constants.ts'
 import { BACKPACK, durabilityOf } from '../../../server/src/sim/items.ts'
 import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
 import { CRIT_CHARGE, bowPower, chargeOf } from '../../../server/src/sim/combat.ts'
-import { smeltsIn } from '../../../server/src/sim/furnace.ts'
 import { DIRS } from '../../../server/src/sim/shapes.ts'
 import { FURNACE_BASE, LIQUID, isCampfire, isContainer, isLadder } from '../../../server/src/sim/blocks.ts'
 import type { ItemStack } from '../inventory'
@@ -78,7 +74,6 @@ const TERMINAL = 78.4
 /** the fall speed a full skymond set holds a player to (blocks / s; Feather Fall: 2) */
 const SKY_FALL = 7
 /** blocks a right-click uses to cross between the world and a realm (the world decides where to) */
-const isGate = (id: number) => id === B.ember_gate || id === B.drift_gate || id === B.sky_gate
 /** blocks / s: a quarter faster than the classic 4.317 / 5.612 (players asked for brisker movement) */
 const WALK = 5.4
 const SPRINT = 7.0
@@ -156,8 +151,6 @@ export default class Control {
 
   // input state
   keys = { forward: false, back: false, left: false, right: false, jump: false, sneak: false, sprint: false, flyDown: false }
-  /** One Block's safe edge holds the body up this frame (physics.ts ghostCell): a One Block world, on foot */
-  ghostEdges = false
   /** touch thumbstick: x right, y forward, -1..1 (used while `active`) */
   stick = { x: 0, y: 0, active: false }
   private lastForwardTap = 0
@@ -192,8 +185,6 @@ export default class Control {
   now: () => number = () => 0
   /** content phase 9: a splash potion is thrown along (dx, dy, dz) */
   onThrow: ((dx: number, dy: number, dz: number) => void) | null = null
-  /** an Ember Gate was right-clicked */
-  onGate: ((x: number, y: number, z: number) => void) | null = null
   /** an instant effect from a drink (Healing, Harming, Saturation) */
   onInstant: ((effect: string, amount: number) => void) | null = null
   private miningProgress = 0
@@ -247,10 +238,6 @@ export default class Control {
   /** a block the player may not touch was mined, placed or used (Plot Build: not their plot) */
   onRefused: (() => void) | null = null
   onOpenCrafting: (() => void) | null = null
-  onOpenStonecutter: (() => void) | null = null
-  /** an enchanting altar, anvil or grindstone was right-clicked */
-  onOpenStation: ((kind: 'altar' | 'anvil' | 'grindstone' | 'smithing', x: number, y: number, z: number) => void) | null = null
-  onOpenFurnace: ((x: number, y: number, z: number) => void) | null = null
   /** a sign to write on (put up, or right-clicked) */
   onEditSign: ((x: number, y: number, z: number) => void) | null = null
   onOpenBackpack: (() => void) | null = null
@@ -269,13 +256,10 @@ export default class Control {
   onRidePush: ((push: [number, number] | null) => void) | null = null
   onDismount: (() => void) | null = null
   /** right-click a bed (respawn point, sleep at night) */
-  onUseBed: ((x: number, y: number, z: number) => void) | null = null
   /** right-click a block with a hoe / bone meal: true when something happened */
   onUse: ((x: number, y: number, z: number) => boolean) | null = null
   /** landed on farmland from a jump or fall: it turns back into dirt (the world decides) */
   onTrample: ((x: number, y: number, z: number) => void) | null = null
-  /** One Block: the player fell into the void: where they come back (their island), or null */
-  onVoid: (() => { x: number; y: number; z: number } | null) | null = null
   /** the arm swings (mining, placing, using): the first-person hand plays it */
   onSwing: (() => void) | null = null
   /** left click: true when a mob under the crosshair within maxDistance took the hit (crit: falling, fully charged) */
@@ -301,8 +285,6 @@ export default class Control {
   onUseMob: ((raycaster: THREE.Raycaster, maxDistance: number) => boolean) | null = null
   /** a bucket used at a cell (scoop up / pour); true when something happened */
   onBucket: ((x: number, y: number, z: number) => boolean) | null = null
-  /** food put on a campfire */
-  onCampfire: ((x: number, y: number, z: number) => void) | null = null
   /** eat the held food (the world uses it up); returns its values or null */
   /** digging at a block: a few chips off its face (nx, ny, nz: the face's normal) */
   onDig: ((x: number, y: number, z: number, id: number, nx: number, ny: number, nz: number) => void) | null = null
@@ -395,30 +377,6 @@ export default class Control {
     this.onSit?.(false)
   }
 
-  /**
-   * One Block, visiting: on another island's ground the player is a ghost: flies (no landing), passes
-   * through everything, touches nothing, and stays within that island's ground. `ghostProbe` says where
-   * (the island's block x, z) or null (not on a visited island); the world sets it with the island.
-   */
-  ghost = false
-  ghostProbe: ((x: number, z: number) => [number, number] | null) | null = null
-  private ghostAt: [number, number] | null = null
-  /** the ghost state changed (the screen says so) */
-  onGhost: ((on: boolean) => void) | null = null
-  private checkGhost() {
-    const at = this.ghostProbe ? this.ghostProbe(this.body.x, this.body.z) : null
-    if (!at === !this.ghost) return
-    this.ghost = !!at
-    this.ghostAt = at
-    if (at) {
-      this.mining = false
-      if (this.using) this.endUse(false)
-      this.keys.sneak = false
-      this.setFlying(true)
-    } else this.setFlying(false)
-    this.onGhost?.(!!at)
-  }
-
   /** creative flight on or off (jump rises, sneak goes down; see update) */
   setFlying(on: boolean) {
     if ((this.player.mode === Mode.flying) === on) return
@@ -485,7 +443,7 @@ export default class Control {
 
   mousedownHandler = (e: { button: number; preventDefault: () => void }) => {
     e.preventDefault()
-    if (!this.active || this.survival.dead || this.ghost) return
+    if (!this.active || this.survival.dead) return
     if (e.button === 0) {
       // no swinging while drawing / blocking / eating (a touch hold stops it and goes on)
       if (this.using) {
@@ -703,7 +661,7 @@ export default class Control {
   /** the targeted block opens or is used by a right-click (that comes before a bow or shield) */
   private targetOpens() {
     const t = this.target
-    return t.valid && (t.id === B.crafting_table || t.id === B.stonecutter || isFurnace(t.id) || isContainer(t.id) || isBed(t.id) || stationOf(t.id) !== null || isGate(t.id))
+    return t.valid && (t.id === B.crafting_table || isContainer(t.id))
   }
 
   /** a bow (with arrows) draws, a shield goes up: in the hand, or in the off hand when the hand has no use */
@@ -883,37 +841,8 @@ export default class Control {
         this.onOpenCrafting?.()
         return
       }
-      if (t.id === B.stonecutter) {
-        this.onOpenStonecutter?.()
-        return
-      }
-      const station = stationOf(t.id)
-      if (station) {
-        this.onOpenStation?.(station, t.x, t.y, t.z)
-        return
-      }
-      if (isGate(t.id)) {
-        this.onGate?.(t.x, t.y, t.z)
-        this.onSwing?.()
-        return
-      }
-      if (isFurnace(t.id)) {
-        this.onOpenFurnace?.(t.x, t.y, t.z)
-        return
-      }
       if (isContainer(t.id)) {
         this.onOpenChest?.(t.x, t.y, t.z)
-        return
-      }
-      // food goes onto a campfire to cook
-      if (isCampfire(t.id) && def && smeltsIn('campfire', def.id)) {
-        this.onCampfire?.(t.x, t.y, t.z)
-        this.audio.playSound('wood')
-        this.onSwing?.()
-        return
-      }
-      if (isBed(t.id)) {
-        this.onUseBed?.(t.x, t.y, t.z)
         return
       }
     }
@@ -1169,7 +1098,7 @@ export default class Control {
 
   /** the body can't be at (x, y, z): in a block, or (sneaking at an edge) over nothing */
   private cannotStand(x: number, y: number, z: number, edges: boolean) {
-    return boxBlocked(this.terrain, x, y, z) || (edges && !hasSupport(this.terrain, x, y, z, this.ghostEdges))
+    return boxBlocked(this.terrain, x, y, z) || (edges && !hasSupport(this.terrain, x, y, z, false))
   }
 
   private updateTarget() {
@@ -1349,7 +1278,6 @@ export default class Control {
   private updateBody(dt: number) {
     const b = this.body
     const k = this.keys
-    this.checkGhost()
     const flying = this.player.mode === Mode.flying
     const dead = this.survival.dead
 
@@ -1484,22 +1412,10 @@ export default class Control {
     // (off the top rung onto the floor)
     const grounded = b.onGround && b.vy <= 0
     const climbRise = ladder ? Math.max(0, b.vy) * dt : 0
-    // One Block: the safe edge round every floor, one block out over the void (not flying, gliding or riding)
-    this.ghostEdges = this.terrain.genVersion === GEN_VOID && !flying && !this.gliding && !dead && !this.riding
-    if (this.ghost && this.ghostAt) {
-      // a visiting ghost: through everything, kept within the visited island's ground
-      const [cx, cz] = this.ghostAt
-      const lim = ISLE_ZONE - 1
-      b.x = Math.max(cx - lim, Math.min(cx + lim, b.x + b.vx * dt))
-      b.z = Math.max(cz - lim, Math.min(cz + lim, b.z + b.vz * dt))
-      b.y = Math.max(ISLE_Y - 20, Math.min(ISLE_Y + 100, b.y + b.vy * dt))
-      b.onGround = b.hitWall = b.hitCeiling = false
-    } else {
-      moveBody(this.terrain, b, dt, sneaking && b.onGround, ladder && !dead, this.ghostEdges)
-      if (!dead) this.bumpPlayers(b, x0, z0, dt, sneaking && b.onGround)
-    }
+    moveBody(this.terrain, b, dt, sneaking && b.onGround, ladder && !dead, false)
+    if (!dead) this.bumpPlayers(b, x0, z0, dt, sneaking && b.onGround)
     // flying down onto the ground lands
-    if (flying && b.onGround && b.vy <= 0 && !this.ghost) this.setFlying(false)
+    if (flying && b.onGround && b.vy <= 0) this.setFlying(false)
     const stepped = b.y - y0 - climbRise
     if ((grounded || ladder) && stepped > 1e-4 && stepped <= 0.61) this.stepOffset = Math.max(-1, this.stepOffset - stepped)
     // footsteps, as in the classic games: one every STEP_EVERY blocks walked (more often sprinting), the
@@ -1555,11 +1471,10 @@ export default class Control {
       this.wasAirborne = true
     }
 
-    // the void (One Block: sooner, and back home onto the island)
-    if (b.y < (this.onVoid ? -12 : -64)) {
+    // the void: back up into the sky above
+    if (b.y < -64) {
       this.survival.damage(4)
-      const home = this.onVoid?.()
-      if (!this.survival.dead) this.teleport(home ? home.x : b.x, home ? home.y : 100, home ? home.z : b.z)
+      if (!this.survival.dead) this.teleport(b.x, 100, b.z)
     }
 
     this.jumpWas = k.jump
@@ -1762,7 +1677,3 @@ export default class Control {
     })
   }
 }
-
-/** the workstation a block is (content phase 8), or null */
-const stationOf = (id: number): 'altar' | 'anvil' | 'grindstone' | 'smithing' | null =>
-  id === B.enchanting_altar ? 'altar' : isAnvil(id) ? 'anvil' : isGrindstone(id) ? 'grindstone' : id === B.smithing_table ? 'smithing' : null

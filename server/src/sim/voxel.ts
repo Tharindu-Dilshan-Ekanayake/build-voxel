@@ -6,12 +6,14 @@
  *   of generated chunks, so unloaded chunks regenerate with their edits.
  *   Kept per chunk only (~36 bytes per edit): servers stream and save them
  *   chunk by chunk, so a world's join cost never grows with its history.
- * - Server: `generate` is set, missing chunks are generated on demand with
- *   an LRU cap. Browser: chunks arrive from the worker; missing = unloaded.
+ * - Server: `generate` is the generator (worldgen's generateChunk), missing chunks
+ *   are generated on demand with an LRU cap. Browser: chunks arrive from the
+ *   worker; missing = unloaded (the generator never loads on its main thread).
  */
 import { B, SOLID } from './blocks.ts'
 import { CHUNK, HEIGHT } from './constants.ts'
-import { GEN_VOID, generateChunk, type GenOptions } from './worldgen.ts'
+import { GEN_VOID } from './gens.ts'
+import type { GenOptions } from './worldgen.ts'
 
 export const CHUNK_VOLUME = CHUNK * CHUNK * HEIGHT
 
@@ -62,9 +64,12 @@ export const readChunkSet = (buf: Uint8Array, each: (cx: number, cz: number, pac
   }
 }
 
+/** fills a chunk's blocks (worldgen.ts generateChunk) */
+export type ChunkGenerator = (seed: number, cx: number, cz: number, data: Uint16Array, gen: GenOptions) => void
+
 export type WorldOptions = {
-  /** generate missing chunks on demand (server) */
-  generate?: boolean
+  /** generate missing chunks on demand with this (server: worldgen's generateChunk) */
+  generate?: ChunkGenerator
   gen?: GenOptions
   /** LRU cap for generated chunks */
   maxChunks?: number
@@ -73,7 +78,7 @@ export type WorldOptions = {
 export class VoxelWorld {
   constructor(seed: number, opts: WorldOptions = {}) {
     this.seed = seed
-    this.generate = !!opts.generate
+    this.generate = opts.generate ?? null
     this.gen = opts.gen ?? {}
     this.maxChunks = opts.maxChunks ?? 1024
     this.voidWorld = this.gen.version === GEN_VOID
@@ -86,7 +91,7 @@ export class VoxelWorld {
   private readonly below: number
 
   seed: number
-  generate: boolean
+  generate: ChunkGenerator | null
   gen: GenOptions
   maxChunks: number
 
@@ -124,7 +129,7 @@ export class VoxelWorld {
 
   private generateInto(cx: number, cz: number) {
     const data = new Uint16Array(CHUNK_VOLUME)
-    generateChunk(this.seed, cx, cz, data, this.gen)
+    this.generate?.(this.seed, cx, cz, data, this.gen)
     const key = chunkKey(cx, cz)
     this.applyChunkEdits(key, data)
     this.chunks.set(key, data)

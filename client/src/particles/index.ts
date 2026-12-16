@@ -11,7 +11,7 @@ import * as THREE from 'three'
 import { uploadFirst } from '../utils'
 import { FACE_TILES, SOLID, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE } from '../../../server/src/sim/blocks.ts'
 import { atlasCanvas, atlasTexture, paintAtlas } from '../voxel/atlas'
-import { ATLAS_TILES } from '../voxel/mesher'
+import { ATLAS_TILES } from '../voxel/atlasTiles'
 
 const MAX = 320
 /** one atlas tile in uv, and a piece of it (3 of its 16 pixels: small crumbs, smaller than the dropped block) */

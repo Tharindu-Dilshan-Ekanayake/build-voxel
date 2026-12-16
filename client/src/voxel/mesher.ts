@@ -52,7 +52,8 @@ import { DIRS, shapeBoxes } from '../../../server/src/sim/shapes.ts'
 import { isWater, liquidTop } from '../../../server/src/sim/water.ts'
 import { GLOW_Y } from './glows'
 
-export const ATLAS_TILES = 32 // tiles per row (512 px atlas of 16 px tiles: up to 1024 textures)
+import { ATLAS_TILES } from './atlasTiles'
+export { ATLAS_TILES }
 const TILE = 256 // one tile in packed uv units (16 texels * 16)
 const INSET = 2 // keep uvs 1/8 texel inside the tile (no bleeding)
 

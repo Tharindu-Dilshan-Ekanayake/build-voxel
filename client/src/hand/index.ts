@@ -24,7 +24,7 @@ import { CONNECT_GROUP, KIND_CODE, SHAPE_KIND, shapeBoxes } from '../../../serve
 
 const FLAT_IN_HAND = new Set([KIND_CODE.ladder, KIND_CODE.pot, KIND_CODE.campfire, KIND_CODE.paper, KIND_CODE.door, KIND_CODE.pane, KIND_CODE.rail, KIND_CODE.lever, KIND_CODE.button, KIND_CODE.wire, KIND_CODE.skull])
 import { atlasCanvas, atlasTexture, paintAtlas } from '../voxel/atlas'
-import { ATLAS_TILES } from '../voxel/mesher'
+import { ATLAS_TILES } from '../voxel/atlasTiles'
 
 /**
  * The pose, in the hand camera's space (camera at the origin, looking down -z): the shoulder sits

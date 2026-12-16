@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three'
 import { atlasTexture } from './atlas'
-import { ATLAS_TILES } from './mesher'
+import { ATLAS_TILES } from './atlasTiles'
 
 /** packed uvs: 256 units per tile (16 texels x 16) */
 const UV_SCALE = (1 / (ATLAS_TILES * 256)).toFixed(10)

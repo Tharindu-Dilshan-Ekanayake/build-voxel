@@ -6,7 +6,6 @@ import type { ChatLine } from '../../../server/src/sim/chat.ts'
 import type { IslandView, IsleList, IsleNews } from '../../../server/src/sim/oneblock.ts'
 import type { GameMode } from '../saves'
 import type { Difficulty } from '../../../server/src/sim/difficulty.ts'
-import type { DailyRecord, DailyState } from '../../../server/src/sim/daily.ts'
 import type { Job } from '../../../server/src/sim/jobs.ts'
 import RemotePlayers from './remotePlayers'
 import { WorldClock } from './clock'
@@ -25,7 +24,6 @@ const colyseusClient = async () => (await import('@colyseus/sdk')).Client
 export const preloadMultiplayer = () => void import('@colyseus/sdk').catch(() => {})
 
 /** the server's answer to 'hello': where we were, our stats, the world spawn */
-export type DailyMessage = DailyState & { rec?: DailyRecord | null; claimed?: boolean }
 
 export type Welcome = {
   pos: { x: number; y: number; z: number } | null
@@ -187,8 +185,6 @@ export default class Network {
   onSpell?: (kind: string, x: number, y: number, z: number) => void
   /** something this player did that their achievements count (the sim's word) */
   onFeat?: (kind: string, what: number | string) => void
-  /** the daily reward: the server's state for this account (and `rec` to mirror; `claimed` after a claim) */
-  onDaily?: (m: DailyMessage) => void
   /** Invite a friend: jade the server just put in this player's inventory */
   onReferJade?: (jade: number) => void
   /** Boxity events: what the live events set (sent on joining and on every change) */
@@ -458,7 +454,6 @@ export default class Network {
     room.onMessage('star', (m: { kind: 'fall' | 'claim'; x: number; y: number; z: number; who: string | null }) => this.onStar?.(m.kind, m.x, m.y, m.z, m.who === null ? null : m.who === room.sessionId ? 'me' : m.who))
     room.onMessage('spell', (m: { k: string; x: number; y: number; z: number }) => this.onSpell?.(m.k, m.x, m.y, m.z))
     room.onMessage('feat', (m: { kind: string; what: number | string }) => this.onFeat?.(m.kind, m.what))
-    room.onMessage('daily', (m: DailyMessage) => this.onDaily?.(m))
     room.onMessage('refer_jade', (m: { jade?: unknown }) => {
       if (typeof m?.jade === 'number' && m.jade > 0) this.onReferJade?.(m.jade)
     })
@@ -720,11 +715,6 @@ export default class Network {
   /** a job from a townsperson: take it, hand it in, give it up */
   sendJob = (seq: number, mobId: number, op: 'take' | 'turn_in' | 'drop') => {
     this.room?.send('job', { seq, mobId, op })
-  }
-
-  /** today's daily gift (the day: a guest's own count; an account's record is the server's) */
-  sendDaily = (seq: number, day: number) => {
-    this.room?.send('daily_claim', { seq, day })
   }
 
   /** Invite a friend: ask the world for the jade waiting (a friend's code just entered) */

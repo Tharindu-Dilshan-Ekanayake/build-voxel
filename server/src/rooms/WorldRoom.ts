@@ -9,7 +9,7 @@ import {
 import { sanitizeEquipped, sanitizeProportions } from '../bloxity/equipped.ts'
 import { VoxelWorld, chunkKey, chunkOf, packChunkSet, readChunkSet } from '../sim/voxel.ts'
 import { GameSession } from '../sim/session.ts'
-import { GEN_LATEST, GEN_PLOTS, GEN_VOID, findWorldSpawn, spawnSpot } from '../sim/worldgen.ts'
+import { GEN_LATEST, GEN_PLOTS, GEN_VOID, findWorldSpawn, generateChunk, spawnSpot } from '../sim/worldgen.ts'
 import { LOBBY_SPAWN, PLOT_CHUNKS, PLOT_COUNT, Plots, fromPlotKey, plotAt, plotChunks, plotRow, plotSign, toPlotKey } from '../sim/plots.ts'
 import { cleanSlots } from '../sim/chests.ts'
 import Inventory, { applyInvOp, type InvOp, type ItemStack } from '../sim/inventory.ts'
@@ -21,7 +21,6 @@ import { DEFAULT_WORLD, getStore, newInviteCode, worldDifficultyOf, worldModeOf,
 import { StateView } from '@colyseus/schema'
 import type { ChestView } from '../sim/session.ts'
 import { isDaytime } from '../sim/time.ts'
-import { claimDaily, dailyState, dayOfStreak, rewardOf } from '../sim/daily.ts'
 import { FRIEND_ITEM } from '../sim/refer.ts'
 import { cleanSkyClock, skyGo, skyIsNight, skyPlain } from '../sim/skyclock.ts'
 import { hostname } from 'node:os'
@@ -147,9 +146,6 @@ type PlayerData = {
   waypoints: Waypoint[]
   /** the chest this player has open ("x,y,z"), null when none */
   openChest: string | null
-  /** the daily reward: a guest's one claim this visit; an account's claim under way (one at a time) */
-  dailyBusy?: boolean
-  dailyDone?: boolean
   /** Invite a friend: jade being handed out (one at a time), and when it was last asked for */
   referBusy?: boolean
   referAt?: number
@@ -736,14 +732,6 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       if (!skyPlain(this.session.sky)) client.send('sky', this.session.sky)
       pd.invDirty = true
       this.flushInventory(client, pd)
-      // the daily reward of an account (kept across worlds and devices): what may be claimed today
-      if (pd.key && this.store) {
-        const key = pd.key
-        void this.store
-          .loadDaily(key)
-          .then(rec => client.send('daily', { ...dailyState(rec), rec }))
-          .catch(e => console.warn('[world] daily reward of', key, 'not read:', (e as Error).message))
-      }
       // jade from Invite a friend waiting for this account
       this.giveFriendJade(client, pd)
     },
@@ -767,50 +755,6 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const pd = this.players.get(client.sessionId)
       if (!pd || Date.now() - (pd.referAt ?? 0) < REFER_GAP_MS) return
       this.giveFriendJade(client, pd)
-    },
-
-    // today's daily gift into the inventory (accounts: the store's record decides; guests: once a visit)
-    daily_claim: (client: Client, msg: { day?: unknown; seq?: unknown }) => {
-      this.active(client)
-      const p = this.simPlayer(client)
-      const pd = this.players.get(client.sessionId)
-      if (!p || !pd || !msg || pd.dailyBusy) return
-      const grant = (day: number, streak: number) => {
-        const left: ItemStack[] = []
-        for (const s of rewardOf(day)) {
-          const n = pd.inv.add(s.id, s.count)
-          if (n > 0) left.push({ id: s.id, count: n })
-        }
-        this.session.spill(p, left)
-        client.send('feat', { kind: 'streak', what: streak })
-        this.ack(client, pd, msg.seq)
-      }
-      if (pd.key && this.store) {
-        const key = pd.key
-        const store = this.store
-        pd.dailyBusy = true
-        void store
-          .loadDaily(key)
-          .then(async old => {
-            const rec = claimDaily(old)
-            if (!rec) return client.send('daily', { ...dailyState(old), rec: old })
-            await store.saveDaily(key, rec)
-            if (!this.players.has(client.sessionId)) return
-            grant(dayOfStreak(rec.streak), rec.streak)
-            client.send('daily', { ...dailyState(rec), rec, claimed: true })
-          })
-          .catch(e => console.warn('[world] daily reward of', key, 'not claimed:', (e as Error).message))
-          .finally(() => {
-            pd.dailyBusy = false
-          })
-        return
-      }
-      // a guest (or no store): the device's own record, its day taken at its word, once a visit
-      if (pd.dailyDone) return
-      pd.dailyDone = true
-      const day = Math.min(7, Math.max(1, Math.floor(Number(msg.day) || 1)))
-      grant(day, day)
-      client.send('daily', { claimable: false, day, streak: day, claimed: true })
     },
 
     // the player's waypoint list changed (validated; saved with their progress)
@@ -1283,7 +1227,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       signs = null
       savedMobs = null
     }
-    this.world = new VoxelWorld(seed, { generate: true, maxChunks: 1024, gen: { version: gen } })
+    this.world = new VoxelWorld(seed, { generate: generateChunk, maxChunks: 1024, gen: { version: gen } })
     for (const c of chunks) this.world.setChunkEdits(c.cx, c.cz, c.packed)
     // edits reach players as 'block' messages (session onBlock) and as chunk replies, not as room state
     this.world.onEdit = (x, _y, z) => {

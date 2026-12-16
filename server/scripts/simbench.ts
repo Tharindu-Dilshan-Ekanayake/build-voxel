@@ -8,7 +8,7 @@ import { GameSession } from '../src/sim/session.ts'
 import { VoxelWorld } from '../src/sim/voxel.ts'
 import { B, TOGGLE } from '../src/sim/blocks.ts'
 import type { SimPlayer } from '../src/sim/mobs.ts'
-import { GEN_VOID, villageInCell } from '../src/sim/worldgen.ts'
+import { GEN_VOID, generateChunk, villageInCell } from '../src/sim/worldgen.ts'
 import { DRIFT_X0, DRIFT_Z0, DRIFT_TOP } from '../src/sim/drift.ts'
 
 const DT = 0.05
@@ -16,7 +16,7 @@ type Row = { name: string; avg: number; p95: number; max: number; ok: boolean; n
 const rows: Row[] = []
 
 const world = (seed: number, version = 4) => {
-  const w = new VoxelWorld(seed, { generate: true, gen: { version } })
+  const w = new VoxelWorld(seed, { generate: generateChunk, gen: { version } })
   const invs = new Map<string, Inventory>()
   const s = new GameSession(w as never, { onBlock() {}, onHurt() {}, onPickup() {}, onExplosion() {}, onArrow() {}, onFurnace() {} }, id => {
     let inv = invs.get(id)

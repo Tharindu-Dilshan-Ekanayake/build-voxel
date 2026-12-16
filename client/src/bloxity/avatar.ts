@@ -14,8 +14,8 @@
  * and textures are cached by URL; no allocation in per-frame code.
  */
 import * as THREE from 'three'
-import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader'
-import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader'
+import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader'
+import type { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader'
 import * as SkeletonUtilsModule from 'three/examples/jsm/utils/SkeletonUtils'
 
 // the r137 typings declare a namespace, the runtime exports `clone` directly
@@ -35,8 +35,26 @@ export const isEquippedId = (id: unknown): id is string =>
 
 // ---------------------------------------------------------------- caches
 
-const gltfLoader = new GLTFLoader()
-const objLoader = new OBJLoader()
+/**
+ * The model loaders (~50 KB): a chunk of their own, fetched just after the menu shows (main.ts:
+ * preloadAvatarLoaders) or when the first avatar is built, not in the code that loads before the menu.
+ */
+type Loaders = { GLTFLoader: typeof GLTFLoader; gltf: GLTFLoader; obj: OBJLoader }
+let loadersPromise: Promise<Loaders> | null = null
+const loaders = () => {
+  if (!loadersPromise) {
+    loadersPromise = Promise.all([import('three/examples/jsm/loaders/GLTFLoader'), import('three/examples/jsm/loaders/OBJLoader')]).then(([g, o]) => ({
+      GLTFLoader: g.GLTFLoader,
+      gltf: new g.GLTFLoader(),
+      obj: new o.OBJLoader()
+    }))
+    // (the chunk did not come: the next avatar asks again)
+    loadersPromise.catch(() => (loadersPromise = null))
+  }
+  return loadersPromise
+}
+/** fetch the loaders ahead (after the menu shows): the first avatar does not wait for them */
+export const preloadAvatarLoaders = () => void loaders().catch(() => {})
 const textureLoader = new THREE.TextureLoader()
 
 /** an item as held: its mesh (shared geometry and material, from the first-person hand's cache) */
@@ -79,7 +97,7 @@ let baseBindPos: Map<string, THREE.Vector3> = new Map()
 
 const loadBase = () => {
   if (!basePromise) {
-    basePromise = gltfLoader.loadAsync(`${avatarCdn()}/player.glb`).then(gltf => {
+    basePromise = loaders().then(l => l.gltf.loadAsync(`${avatarCdn()}/player.glb`)).then(gltf => {
       const model = gltf.scene
       model.updateMatrixWorld(true)
       const modelInverse = model.matrixWorld.clone().invert()
@@ -131,7 +149,7 @@ const lru = <V>(map: Map<string, V>, key: string, make: () => V): V => {
 
 const loadObj = (url: string) =>
   lru(objCache, url, () => {
-    const p = objLoader.loadAsync(url)
+    const p = loaders().then(l => l.obj.loadAsync(url))
     p.catch(() => objCache.delete(url))
     return p
   })
@@ -146,7 +164,7 @@ const loadTexture = (url: string) =>
 
 const loadGlb = (url: string) =>
   lru(glbCache, url, () => {
-    const p = gltfLoader.loadAsync(url)
+    const p = loaders().then(l => l.gltf.loadAsync(url))
     p.catch(() => glbCache.delete(url))
     return p
   })
@@ -556,7 +574,7 @@ export class RemoteAvatar {
         } else {
           const handle = await s.character.dress({
             THREE,
-            GLTFLoader,
+            GLTFLoader: (await loaders()).GLTFLoader,
             root: this.model,
             outfitKey: key
           })

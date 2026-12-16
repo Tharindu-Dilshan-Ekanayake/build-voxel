@@ -184,7 +184,7 @@ const takeStats = async () => {
 }
 
 // ------------------------------------------------------------ 2. bots
-const TYPES = ['inv_state', 'roster', 'joined', 'sleepers', 'morning', 'pickup', 'hurt', 'explosion', 'arrow', 'chest', 'furnace_reply', 'sleep_result', 'afk_warn', 'afk_kick', 'plot_reset']
+const TYPES = ['inv_state', 'roster', 'joined', 'sleepers', 'morning', 'pickup', 'hurt', 'explosion', 'arrow', 'chest', 'furnace_reply', 'sleep_result', 'afk_warn', 'afk_kick', 'plot_reset', 'map_players']
 const bots = []
 let worldId = ''
 let phase = 'join'

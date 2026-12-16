@@ -9,7 +9,7 @@
 import * as THREE from 'three'
 import { BLOCK_DEFS, FACE_TILES, PARTNER_ID, TEXTURE_NAMES, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE, RENDER, RENDER_CROSS, RENDER_SHAPE, RENDER_TORCH } from '../../../server/src/sim/blocks.ts'
 import { KIND_CODE, SHAPE_KIND, shapeBoxes } from '../../../server/src/sim/shapes.ts'
-import { ATLAS_TILES } from './mesher'
+import { ATLAS_TILES } from './atlasTiles'
 import { COLOR_RGB, Tile, paintTexture } from './textures'
 import { atlasCacheOn, loadAtlasCache, saveAtlasCache } from './atlasCache'
 

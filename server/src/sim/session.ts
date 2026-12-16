@@ -5,11 +5,11 @@
  * single player.
  */
 import { BALANCE } from './content/data/balance.ts'
+import { removalResult } from './removal.ts'
 import {
   B,
   BLOCK_DEFS,
   BLOCK_LIMIT,
-  BREAKS_INTO,
   GROW,
   HARDENS,
   MERGE,
@@ -120,7 +120,7 @@ import { cleanJob, jobOffer, type Job, type JobView } from './jobs.ts'
 import { KNOB_DEFAULTS, cleanKnobs, knobNumber, rewardAmount, type KnobValues } from './knobs.ts'
 import { weatherAt, type Weather } from './weather.ts'
 import { chunkOf, editKey, parseEditKey } from './voxel.ts'
-import { WaterFlow, isWater, waterWants } from './water.ts'
+import { WaterFlow, isWater } from './water.ts'
 import { DRY_SECONDS, heatNear, isHeat, soakCells } from './soak.ts'
 import { CHEST_ROLLS, ISLE_ANIMALS, ISLE_CROWDED_EVERY, ISLE_FULL_EVERY, ISLE_KEEP, ISLE_MONSTERS, ISLE_ZONE, ISLE_ROOM_PER, ISLE_ROOM_RADIUS, ISLE_Y, OneBlock, PLATFORM_RADIUS, REWARD_CELLS, SKYFARER_FIRST, SKYFARER_GAP, SKYFARER_GAP_EXTRA, SKYFARER_STAYS, WYRM_STAGE, isIsleCell, islandView, isleStand, skyfarerWares, type Island, type IslandView, type IsleNews } from './oneblock.ts'
 
@@ -248,17 +248,8 @@ const MAX_REACH = 7
 const BEACON_BLOCK = new Uint8Array(BLOCK_LIMIT)
 for (const d of BLOCK_DEFS) if (d && (BEACON_BASE as readonly string[]).includes(d.name)) BEACON_BLOCK[d.id] = 1
 
-/**
- * what a removed block becomes: what it breaks into (ice: water), else what the water around would
- * make of an empty cell there (water.ts: falling from above, flowing in from the side, a source between
- * two sources), else air. The same answer in the browser (it shows the break at once) and the sim.
- */
-export const removalResult = (w: { getBlock(x: number, y: number, z: number): number }, x: number, y: number, z: number) => {
-  const into = BREAKS_INTO[w.getBlock(x, y, z)]
-  if (into >= 0) return into
-  const empty = { getBlock: (bx: number, by: number, bz: number) => (bx === x && by === y && bz === z ? B.air : w.getBlock(bx, by, bz)) }
-  return waterWants(empty, x, y, z)
-}
+// (what a removed block becomes: removal.ts, so the browser need not load the session for it)
+export { removalResult }
 
 export class GameSession {
   constructor(world: SessionWorld, events: SessionEvents, inventories: InventoryLookup, random: () => number = Math.random) {
