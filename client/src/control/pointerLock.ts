@@ -56,8 +56,9 @@ export default class PointerLockControls extends THREE.EventDispatcher {
     }
   }
 
+  /** (refused without a click first, or a click too soon after leaving it: the next click locks, nothing to report as an error) */
   private onPointerlockError = () => {
-    console.error('PointerLockControls: Unable to use Pointer Lock API')
+    console.warn('PointerLockControls: the pointer was not locked (the next click locks it)')
   }
 
   connect() {
@@ -95,7 +96,9 @@ export default class PointerLockControls extends THREE.EventDispatcher {
   }
 
   lock() {
-    this.domElement.requestPointerLock()
+    // newer browsers answer with a promise: a refusal (no click first) is not an unhandled error
+    const asked = this.domElement.requestPointerLock() as unknown as Promise<void> | undefined
+    asked?.catch?.(() => {})
   }
 
   unlock() {

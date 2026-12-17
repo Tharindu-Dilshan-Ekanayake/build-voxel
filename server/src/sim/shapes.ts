@@ -69,7 +69,9 @@ export const KIND_CODE: Record<ShapeKind, number> = {
   street_lamp: 45,
   garden_lamp: 46,
   chandelier: 47,
-  wall_lamp: 48
+  wall_lamp: 48,
+  // modern world (2026-12)
+  boxes: 49
 }
 export const SHAPE_KIND = new Uint8Array(BLOCK_LIMIT)
 export const SHAPE_FACING = new Uint8Array(BLOCK_LIMIT)
@@ -94,6 +96,78 @@ for (const b of BLOCK_DATA) {
   SHAPE_OPEN[b.id] = s.open ? 1 : 0
   SHAPE_LEVEL[b.id] = s.level ?? 0
   CONNECT_GROUP[b.id] = s.kind === 'fence' || s.kind === 'gate' ? GROUP_FENCE : s.kind === 'wall' ? GROUP_WALL : s.kind === 'pane' ? GROUP_PANE : 0
+}
+
+/**
+ * Modern world (data/city.ts): blocks drawn with the boxes their data gives (turned once here for
+ * their facing, so shapeBoxes only copies), models of several blocks (cars), cubes that lie the way the
+ * player looks (road markings)
+ */
+const BOX_LIST: (number[] | undefined)[] = []
+const COLLIDE_LIST: (number[] | undefined)[] = []
+/** a model's part of each block (-1: none), the id of part 0 in its facing, the parts' cells (turned) by part 0's id */
+export const MODEL_PART = new Int16Array(BLOCK_LIMIT).fill(-1)
+const MODEL_FIRST = new Uint16Array(BLOCK_LIMIT)
+const MODEL_CELLS = new Map<number, Int8Array>()
+/** a turning cube: the first of its ids (-1: none) and how many (2 or 4) */
+export const TURN_FIRST = new Int16Array(BLOCK_LIMIT).fill(-1)
+export const TURN_COUNT = new Uint8Array(BLOCK_LIMIT)
+/** boxes given for north turned to `facing` (as rot below: (x, z) -> (16 - z, x) per step clockwise) */
+const turned = (boxes: number[], facing: number) => {
+  const out: number[] = []
+  for (let k = 0; k + 5 < boxes.length; k += 6) {
+    let [x0, z0, x1, z1] = [boxes[k], boxes[k + 2], boxes[k + 3], boxes[k + 5]]
+    for (let r = 0; r < facing; r++) [x0, z0, x1, z1] = [16 - z1, x0, 16 - z0, x1]
+    out.push(x0, boxes[k + 1], z0, x1, boxes[k + 4], z1)
+  }
+  return out
+}
+for (const b of BLOCK_DATA) {
+  if (!b) continue
+  const f = b.shape?.facing ?? 0
+  if (b.boxes) {
+    BOX_LIST[b.id] = turned(b.boxes, f)
+    COLLIDE_LIST[b.id] = b.collide ? turned(b.collide, f) : BOX_LIST[b.id]
+  }
+  if (b.model) {
+    MODEL_PART[b.id] = b.model.part
+    MODEL_FIRST[b.id] = b.model.first
+    if (!MODEL_CELLS.has(b.model.first)) {
+      // (dx, dz) turned 90 degrees clockwise per step, as the boxes are: (dx, dz) -> (-dz, dx)
+      const c = b.model.cells
+      const out = new Int8Array(c.length)
+      for (let k = 0; k < c.length; k += 3) {
+        let dx = c[k]
+        let dz = c[k + 2]
+        for (let r = 0; r < f; r++) [dx, dz] = [-dz, dx]
+        out[k] = dx
+        out[k + 1] = c[k + 1]
+        out[k + 2] = dz
+      }
+      MODEL_CELLS.set(b.model.first, out)
+    }
+  }
+  if (b.turn) {
+    TURN_FIRST[b.id] = b.turn.first
+    TURN_COUNT[b.id] = b.turn.count
+  }
+}
+/** the id a turning cube takes when the player looks along `facing` (any other block: itself) */
+export const turnedId = (id: number, facing: number) => (TURN_FIRST[id] < 0 ? id : TURN_FIRST[id] + (TURN_COUNT[id] === 2 ? facing & 1 : facing))
+
+/** the other parts of model block `id` at (x, y, z) into `out`: x, y, z, id each (no allocation) */
+export const modelParts = (id: number, x: number, y: number, z: number, out: number[]) => {
+  out.length = 0
+  const part = MODEL_PART[id]
+  if (part < 0) return
+  const first = MODEL_FIRST[id]
+  const cells = MODEL_CELLS.get(first)
+  if (!cells) return
+  // part 0's cell, then every other part from it
+  const ax = x - cells[part * 3]
+  const ay = y - cells[part * 3 + 1]
+  const az = z - cells[part * 3 + 2]
+  for (let p = 0, k = 0; k < cells.length; p++, k += 3) if (p !== part) out.push(ax + cells[k], ay + cells[k + 1], az + cells[k + 2], first + p)
 }
 
 /** a sign (standing or on a wall): it can be written on (sim/signs.ts) */
@@ -132,11 +206,14 @@ for (const b of BLOCK_DATA) {
   if (!VARIANTS.has(key)) VARIANTS.set(key, b.id)
 }
 /** kinds that turn with the player / have a top (upper half) variant */
-export const HAS_FACING = new Set([KIND_CODE.stairs, KIND_CODE.gate, KIND_CODE.door, KIND_CODE.trapdoor, KIND_CODE.anvil, KIND_CODE.grindstone, KIND_CODE.chair])
+export const HAS_FACING = new Set([KIND_CODE.stairs, KIND_CODE.gate, KIND_CODE.door, KIND_CODE.trapdoor, KIND_CODE.anvil, KIND_CODE.grindstone, KIND_CODE.chair, KIND_CODE.boxes])
 export const HAS_TOP = new Set([KIND_CODE.stairs, KIND_CODE.slab, KIND_CODE.trapdoor])
 /** the block of family `name` facing `facing`, top or bottom (closed, lower half); -1 if none */
 export const shapeVariant = (name: string, kind: number, facing: number, top: boolean) =>
-  VARIANTS.get(`${name}|${HAS_FACING.has(kind) ? facing : 0}|${HAS_TOP.has(kind) && top ? 1 : 0}|0|0`) ?? -1
+  VARIANTS.get(`${name}|${HAS_FACING.has(kind) ? facing : 0}|${HAS_TOP.has(kind) && top ? 1 : 0}|0|0`) ??
+  // (boxes that look the same every way have one facing only)
+  VARIANTS.get(`${name}|0|${HAS_TOP.has(kind) && top ? 1 : 0}|0|0`) ??
+  -1
 
 /** a door's half: family `name`, facing, upper half or not (closed); -1 if none */
 export const doorVariant = (name: string, facing: number, upper: boolean) => VARIANTS.get(`${name}|${facing}|0|${upper ? 1 : 0}|0`) ?? -1
@@ -592,5 +669,11 @@ export const shapeBoxes = (id: number, x: number, y: number, z: number, get: Get
       rot(7, 6, 1, 9, 7, 4, f, out)
       rot(5, 6, 3, 11, 12, 9, f, out)
       return
+    case 49: {
+      // the modern world's things: their own boxes, turned already (data/city.ts)
+      const list = collide ? COLLIDE_LIST[id] : BOX_LIST[id]
+      if (list) for (let k = 0; k < list.length; k++) out.push(list[k])
+      return
+    }
   }
 }

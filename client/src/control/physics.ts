@@ -5,11 +5,26 @@
  * high, doors, panes...). Unloaded chunks count as solid, so the player cannot fall out of the world.
  * The player steps up onto anything up to 0.6 high (a slab, a stair, a bed) like Java.
  * One Block's safe edge (ghostCell) holds the body up one block out past a floor's edge over the void.
+ * Build Ground's layout wall (setLayoutWall): every column outside the lobby and the ground is a wall from
+ * the bottom of the world to the top, so nobody walks or flies off the floating layout. In the local
+ * lobby (no room yet) the ground is a wall too: the path ends at its edge.
  * No allocation per frame: the box list is reused.
  */
 import { B, COLLIDE_TOP, LIQUID, SOLID } from '../../../server/src/sim/blocks.ts'
 import { PLAYER_HALF_WIDTH, PLAYER_HEIGHT } from '../../../server/src/sim/constants.ts'
 import { SHAPE_KIND, shapeBoxes } from '../../../server/src/sim/shapes.ts'
+import { inGround, inLayout } from '../../../server/src/sim/ground.ts'
+
+/**
+ * Build Ground: the columns outside its layout (sim/ground.ts inLayout) are walls (set when a world
+ * starts); lobbyOnly: the ground's too (the local lobby: its builds are not in until the room is)
+ */
+let layoutWall = false
+let groundWall = false
+export const setLayoutWall = (on: boolean, lobbyOnly = false) => {
+  layoutWall = on
+  groundWall = on && lobbyOnly
+}
 
 export type BlockSource = { getBlock(x: number, y: number, z: number): number }
 
@@ -96,6 +111,10 @@ const collect = (w: BlockSource, x0: number, y0: number, z0: number, x1: number,
   for (let by = cy0; by <= cy1; by++)
     for (let bz = cz0; bz <= cz1; bz++)
       for (let bx = cx0; bx <= cx1; bx++) {
+        if (layoutWall && (!inLayout(bx, bz) || (groundWall && inGround(bx, bz)))) {
+          if (by >= cy0 + 1) addBox(bx, by, bz, bx + 1, by + 1, bz + 1)
+          continue
+        }
         const id = w.getBlock(bx, by, bz)
         if (!SOLID[id]) continue
         if (SHAPE_KIND[id]) {

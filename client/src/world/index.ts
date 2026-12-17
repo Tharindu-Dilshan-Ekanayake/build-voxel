@@ -1,5 +1,5 @@
 /**
- * The playable world around the local player (Plot Build: always a server's room): sends block,
+ * The playable world around the local player (Build Ground: always a server's room): sends block,
  * inventory and chest actions to the server, shows them at once (prediction), and draws carts and
  * dropped items.
  *
@@ -20,8 +20,8 @@ import { FOOD } from '../../../server/src/sim/items.ts'
 import { XP_ORB } from '../../../server/src/sim/xp.ts'
 import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
 import { editKey } from '../../../server/src/sim/voxel.ts'
-import { GEN_PLOTS } from '../../../server/src/sim/gens.ts'
-import { plotAt, plotHome } from '../../../server/src/sim/plots.ts'
+import { GEN_GROUND } from '../../../server/src/sim/gens.ts'
+import { inGround } from '../../../server/src/sim/ground.ts'
 import LocalEffects from '../effects'
 import SignText from '../voxel/signText'
 import { packSign, unpackSign } from '../../../server/src/sim/signs.ts'
@@ -29,7 +29,11 @@ import Inventory, { applyInvOp, consumeForPlace, eatHeld, wearForAttack, wearFor
 import { cleanSlots } from '../../../server/src/sim/chests.ts'
 import { STRIP, bedPartner, isBed, isBedHead, useAction, bucketUse, POTTED, POT_PLANT } from '../../../server/src/sim/blocks.ts'
 import { swapHeld, pickItemFor, HOTBAR_SIZE } from '../inventory'
-import { skyIsNight, skyTimeOf } from '../../../server/src/sim/skyclock.ts'
+import { skyTimeOf } from '../../../server/src/sim/skyclock.ts'
+import { SUN_RISES, SUN_SETS } from '../../../server/src/sim/time.ts'
+
+/** the local lobby's hour (no room yet): midday, the sun high (main.ts sweeps the sky to the room's hour once it is in) */
+export const LOCAL_SKY_TIME = (SUN_RISES + SUN_SETS) / 2
 
 const STATS_EVERY = 5
 
@@ -84,12 +88,6 @@ export default class GameWorld {
     // the world streams per chunk: edits first, then the chunk (see Terrain remote mode)
     terrain.requestEdits = flat => network.requestChunks(flat)
     network.onChunkEdits = buf => terrain.receiveEdits(buf)
-    // Plot Build: a plot handed over or let go; the player's own plot
-    network.onPlotReset = buf => terrain.resetChunks(buf)
-    network.onPlot = i => {
-      this.plot = i
-      this.onPlot?.(i)
-    }
     control.mayEdit = (x, z) => this.mayEdit(x, z)
     // reconnected (maybe to another room), edits may have changed meanwhile. The same world: the land stays
     // on screen and only what changed comes in (resync); restarting the land here left the player standing
@@ -132,7 +130,7 @@ export default class GameWorld {
       else this.chest = null
       this.inventory.changed()
     }
-    // attacks: a cart (or another thing of the room's) under the crosshair within reach. Plot Build has no
+    // attacks: a cart (or another thing of the room's) under the crosshair within reach. Build Ground has no
     // fights between players
     control.onAttack = (raycaster, maxDistance, crit, assist) => {
       // touch: a creature close to the crosshair counts as aimed at (aiming by dragging is hard)
@@ -158,7 +156,6 @@ export default class GameWorld {
     control.onShoot = (dx, dy, dz, power) => this.shoot(dx, dy, dz, power)
     control.onGuard = on => this.guard(on)
     control.onWear = () => this.invOp({ op: 'wear' })
-    control.onSwapHands = () => this.invOp({ op: 'swapHands' })
     control.onBucket = (x, y, z) => this.bucket(x, y, z)
     control.onBreak = (x, y, z, id) => this.breakBlock(x, y, z, id)
     control.onPickBlock = id => this.pickBlock(id)
@@ -242,47 +239,34 @@ export default class GameWorld {
   /** world seconds (day / night), smooth from frame to frame: the sim steps a tenth of a second at a time,
    *  the time not yet stepped (the accumulator) is added, so the sun, the light and the clouds glide */
   get time() {
-    return this.online ? this.network.worldTime : 0
+    return this.online ? this.network.worldTime : this.local ? LOCAL_SKY_TIME : 0
   }
 
-  /** the part of the day shown (sun, moon, light, birdsong): the sky's clock, which Creative's sun / moon moves (skyclock.ts) */
+  /** the part of the day shown (sun, moon, light, birdsong): the sky's clock, which runs on its own (skyclock.ts) */
   get skyTime() {
-    return this.online ? skyTimeOf(this.network.skyClock, this.network.worldTime) : 0
+    return this.online ? skyTimeOf(this.network.skyClock, this.network.worldTime) : this.local ? LOCAL_SKY_TIME : 0
   }
 
-  /** the sky is at night (or held there): Creative's button offers the morning */
-  skyIsNight() {
-    return this.online && skyIsNight(this.network.skyClock, this.network.worldTime)
-  }
+  // ------------------------------------------------------------ Build Ground
 
-  /** Creative's sun / moon: the sky glides to the night (held) or on to the morning (the room's, for everyone) */
-  goSky(night: boolean) {
-    if (!this.creative || !this.online || night === this.skyIsNight()) return false
-    this.network.sendSky(night)
-    return true
-  }
+  /**
+   * The local lobby: as the game starts, the Build Ground lobby is made on this device and walked in while
+   * a room is joined (the user, 2026-12-16; ui/index.ts openLocalLobby). Nothing is built, broken or used
+   * then (the room has the say): the room's lobby takes its place, the land staying (voxel goRemote).
+   */
+  local = false
 
-  // ------------------------------------------------------------ Plot Build
-
-  /** Plot Build: the player's own plot (-1: none, or not a Plot Build world) */
-  plot = -1
-  /** the server told the player's plot (each welcome: a rejoin after a drop may give another one) */
-  onPlot?: (plot: number) => void
-  /** a Plot Build world (sim/plots.ts) */
-  get plots() {
-    return this.online && this.terrain.genVersion === GEN_PLOTS
+  /** a Build Ground world (sim/ground.ts): the lobby, the gate and the one ground the whole room builds on */
+  get ground() {
+    return (this.online || this.local) && this.terrain.genVersion === GEN_GROUND
   }
-  /** may the player build, break or use things at column (x, z)? In Plot Build only on their own plot */
+  /** may the player build, break or use things at column (x, z)? In Build Ground only on the ground (anyone's), once in the room */
   mayEdit(x: number, z: number) {
-    return !this.plots || (this.plot >= 0 && plotAt(x, z) === this.plot)
-  }
-  /** where the player stands on their own plot (feet; null: none) */
-  plotHome() {
-    return this.plots && this.plot >= 0 ? plotHome(this.plot) : null
+    return !this.ground || (this.online && inGround(x, z))
   }
 
   /**
-   * The world's game mode (Plot Build rooms: creative): nothing is used up or wears, broken blocks drop
+   * The world's game mode (Build Ground rooms: creative): nothing is used up or wears, broken blocks drop
    * nothing, no damage or hunger. Off again when a world stops.
    */
   setCreative(on: boolean) {
@@ -312,7 +296,6 @@ export default class GameWorld {
   }
 
   stop() {
-    this.plot = -1
     if (this.creative) this.setCreative(false)
     this.signs.clear()
     this.chest = null

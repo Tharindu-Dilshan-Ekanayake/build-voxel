@@ -17,10 +17,11 @@ export const GEN_LATEST = 5
  */
 export const GEN_VOID = 100
 /**
- * Plot Build's flat world (plots.ts): the lobby street in the middle, four plots on each side of it, plain
- * grass round about; no caves, ores, trees, structures or realms. Like GEN_VOID it travels as the world's
- * generation "version". Every generation version from GEN_VOID up is a made world, not natural land.
+ * The Build Ground's flat world (ground.ts): the lobby, the gate, and the big ground the room builds on
+ * together; grass and a few trees round about; no caves, ores, structures or realms. Like GEN_VOID it
+ * travels as the world's generation "version". (101 was the first version's plots, the same day: its
+ * worlds are grounds now.) Every generation version from GEN_VOID up is a made world, not natural land.
  */
-export const GEN_PLOTS = 101
-/** a made world (One Block's void, Plot Build's ground): no natural land, villages, realms or gates */
+export const GEN_GROUND = 101
+/** a made world (One Block's void, the Build Ground): no natural land, villages, realms or gates */
 export const isMadeWorld = (gen: number | undefined) => (gen ?? 1) >= GEN_VOID

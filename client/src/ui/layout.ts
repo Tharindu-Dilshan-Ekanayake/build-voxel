@@ -2,6 +2,11 @@ import { isMobile } from '../utils'
 
 /** the hotbar's full width at scale 1 (9 slots of 62 px) */
 const HOTBAR = 558
+/**
+ * with a mouse: the bar is still centred, the bag box (62 px, 10 px out) hangs off its right side, so the
+ * room it needs is as if that box were at both ends
+ */
+const HOTBAR_PC = HOTBAR + 2 * (62 + 10)
 /** room the thumbstick / the buttons take at each side in landscape, at button scale 1 (px) */
 const SIDE = 184
 
@@ -31,7 +36,7 @@ export const fitLayout = () => {
     const tc = Math.max(0.9, Math.min(1.35, Math.min(w, h) / 400))
     const landscapeTouch = isMobile && w > h
     const room = landscapeTouch ? w - 2 * SIDE * tc : w - 12
-    const k = Math.max(0.55, Math.min(guiScale, room / HOTBAR))
+    const k = Math.max(0.55, Math.min(guiScale, room / (isMobile ? HOTBAR : HOTBAR_PC)))
     // (each change restyles the whole page: only when a value really changed)
     const now = `${k.toFixed(3)} ${tc.toFixed(3)} ${h >= w}`
     if (now === set) return

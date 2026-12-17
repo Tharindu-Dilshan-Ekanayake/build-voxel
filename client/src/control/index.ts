@@ -46,7 +46,7 @@ import {
   PARTNER_DY,
   TOGGLE
 } from '../../../server/src/sim/blocks.ts'
-import { BIG_PART, KIND_CODE, SHAPE_FACING, SHAPE_KIND, SHAPE_OPEN, SHAPE_TOP, WALL_ONLY, bigPaintingParts, isSign, shapeVariant } from '../../../server/src/sim/shapes.ts'
+import { BIG_PART, KIND_CODE, MODEL_PART, SHAPE_FACING, SHAPE_KIND, SHAPE_OPEN, SHAPE_TOP, TURN_FIRST, WALL_ONLY, bigPaintingParts, isSign, modelParts, shapeVariant, turnedId } from '../../../server/src/sim/shapes.ts'
 import { CIRCUIT_KIND, circuitPlace } from '../../../server/src/sim/circuits.ts'
 import { isRail } from '../../../server/src/sim/rails.ts'
 import { enchLevel, protectionFactor, skySet, wornLevel } from '../../../server/src/sim/enchant.ts'
@@ -67,6 +67,8 @@ const LADDER_EVERY = 1.67
 const LADDER_STEP = STEP_KINDS.indexOf('wood')
 /** a drop this high (blocks) lands with a thud: a jump's landing (its top is 1.25 up), a fall */
 const LAND_DROP = 1.1
+/** a drop this high lands with a cartoon bonk too (audio/effects.ts: the funny sounds) */
+const BONK_DROP = 4
 /** in another player (a teleport, a respawn, their step into us), we ease out at this speed (blocks / s) */
 const PART_SPEED = 2.5
 const JUMP_VELOCITY = 8.95 // 1.25 blocks
@@ -231,11 +233,11 @@ export default class Control {
   private digTimer = 0
   onPlace: BlockAction | null = null
   /**
-   * Plot Build: may the player build, break or use things at block column (x, z)? (null: everywhere). The
+   * Build Ground: may the player build, break or use things at block column (x, z)? (null: everywhere). The
    * server decides; this keeps a refused block from flickering in and says why at once (onRefused).
    */
   mayEdit: ((x: number, z: number) => boolean) | null = null
-  /** a block the player may not touch was mined, placed or used (Plot Build: not their plot) */
+  /** a block the player may not touch was mined, placed or used (Build Ground: off the ground) */
   onRefused: (() => void) | null = null
   onOpenCrafting: (() => void) | null = null
   /** a sign to write on (put up, or right-clicked) */
@@ -250,6 +252,8 @@ export default class Control {
    * the first `count`, x, feet, z and height
    */
   others: { data: Float32Array; count: number } | null = null
+  /** where falling out of the world brings the player (Build Ground: the lobby); null: the sky above */
+  voidSpot: { x: number; y: number; z: number } | null = null
   /** content phase 12: gliding on glider wings; the jump key as it was last frame */
   gliding = false
   private jumpWas = false
@@ -279,8 +283,6 @@ export default class Control {
   onGuard: ((on: boolean) => void) | null = null
   /** right-click with armour: put it on */
   onWear: (() => void) | null = null
-  /** the held item and the off-hand one change places */
-  onSwapHands: (() => void) | null = null
   /** right-click on the mob under the crosshair (feed, tame, shear, sit): true when it was used */
   onUseMob: ((raycaster: THREE.Raycaster, maxDistance: number) => boolean) | null = null
   /** a bucket used at a cell (scoop up / pour); true when something happened */
@@ -343,9 +345,6 @@ export default class Control {
         this.sprintHeld = true
         this.keys.sprint = true
         break
-      case 'swapHands':
-        this.swapHands()
-        break
     }
   }
 
@@ -382,6 +381,8 @@ export default class Control {
     if ((this.player.mode === Mode.flying) === on) return
     this.player.setMode(on ? Mode.flying : Mode.walking)
     this.fallStart = this.body.y
+    // a slide whistle up, and down again
+    this.audio.playEffect(on ? 'whee' : 'whoop', (Math.random() - 0.5) * 200)
     this.onFly?.(on)
   }
   get flying() {
@@ -390,14 +391,6 @@ export default class Control {
   /** flight started or ended (the screen says so) */
   onFly: ((on: boolean) => void) | null = null
   private jumpTapAt = 0
-
-  /** X / the touch button: the held item goes to the off hand and the off-hand one into the hand */
-  swapHands() {
-    if (!this.active || this.survival.dead || this.using) return
-    if (!this.inventory.held && !this.inventory.offhand) return
-    this.onSwapHands?.()
-    this.audio.playEffect('equip')
-  }
 
   /** an action ends */
   release(a: Action) {
@@ -823,7 +816,7 @@ export default class Control {
     const get = (x: number, y: number, z: number) => this.terrain.getBlock(x, y, z)
     // containers open unless sneaking with a block in hand (Java)
     const placingBlock = !!def && ITEM_TO_BLOCK.has(def.id)
-    // Plot Build: what stands on another player's plot (or in the lobby) is not the player's to open or use
+    // Build Ground: what stands off the ground (the lobby, the gate) is not anyone's to open or use
     const mine = !t.valid || !this.mayEdit || this.mayEdit(t.x, t.z)
     if (t.valid && !mine && !placingBlock) this.onRefused?.()
     if (t.valid && mine && !(this.keys.sneak && placingBlock)) {
@@ -988,6 +981,22 @@ export default class Control {
       if (PARTNER_DY[id] > 0 && (!REPLACEABLE[this.terrain.getBlock(x, y + 1, z)] || this.blockOverlapsPlayer(x, y + 1, z))) return
     }
     if (!merging && !REPLACEABLE[this.terrain.getBlock(x, y, z)]) return
+    // road markings lie the way the player looks
+    if (TURN_FIRST[id] >= 0) {
+      this.camera.getWorldDirection(look)
+      id = turnedId(id, lookFacing(look.x, look.z))
+    }
+    // a model of several blocks (a car, turned the way the player looks above): every other part's cell
+    // free, off the player, where building is allowed
+    if (MODEL_PART[id] >= 0) {
+      if (MODEL_PART[id] !== 0) return
+      modelParts(id, x, y, z, partsTmp)
+      for (let k = 0; k < partsTmp.length; k += 4) {
+        const [px, py, pz] = [partsTmp[k], partsTmp[k + 1], partsTmp[k + 2]]
+        if (!REPLACEABLE[get(px, py, pz)] || this.blockOverlapsPlayer(px, py, pz)) return
+        if (this.mayEdit && !this.mayEdit(px, pz)) return this.onRefused?.()
+      }
+    }
     const below = this.terrain.getBlock(x, y - 1, z)
     // what it stands on: torches on solid blocks, seeds on farmland, saplings and flowers on soil...
     if (!canStand(id, x, y, z, get)) return
@@ -1007,7 +1016,7 @@ export default class Control {
     }
     // never place a solid block inside the player
     if (SOLID[id] && !merging && this.blockOverlapsPlayer(x, y, z)) return
-    // Plot Build: blocks go only on the player's own plot
+    // Build Ground: blocks go only on the ground
     if (this.mayEdit && !this.mayEdit(x, z)) return this.onRefused?.()
     // the world uses up the held block (server-side in multiplayer)
     this.onPlace?.(x, y, z, id, null)
@@ -1125,7 +1134,7 @@ export default class Control {
   private updateMining(dt: number) {
     if (this.breakCooldown > 0) this.breakCooldown -= dt
     const t = this.target
-    // Plot Build: blocks off the player's own plot never break (said once per press: onRefused)
+    // Build Ground: blocks off the ground never break (said once per press: onRefused)
     const refused = this.mining && t.valid && !!this.mayEdit && !this.mayEdit(t.x, t.z)
     if (refused) this.onRefused?.()
     if (!this.mining || !t.valid || this.breakCooldown > 0 || refused) {
@@ -1182,6 +1191,22 @@ export default class Control {
   /** a (re)spawn still waits for the chunks round it (it lands on its block once they are in) */
   get landWait() {
     return this.spawnWait
+  }
+  /** a jump (jumpTo) lands on a free block once the land there is in */
+  private jumpWait = false
+  /**
+   * A jump somewhere (Build Ground: through the gate, back to the lobby): put at feet (x, y, z), then onto
+   * free cells with footing there once its land is in (settle: never inside a build that stands there now)
+   */
+  jumpTo(x: number, y: number, z: number) {
+    this.teleport(x, y, z)
+    this.jumpWait = true
+  }
+  /** look along yaw (0: north, -z), level */
+  face(yaw: number) {
+    this.turnLeft = 0
+    turnEuler.set(0, yaw, 0)
+    this.camera.quaternion.setFromEuler(turnEuler)
   }
   /**
    * The world-entering screen is up (ui/enterScreen.ts): the land round the player is still being
@@ -1391,6 +1416,8 @@ export default class Control {
         const height = jp >= 1 ? jp : 1 - (1 - jp) * 0.4
         b.vy = (JUMP_VELOCITY + jumpBonus(this.inventory.effects, now)) * Math.sqrt(height) * Math.sqrt(Math.sqrt(this.rules.gravity))
         this.survival.exhaust(this.sprinting ? 0.2 : 0.05)
+        // a spring's boing (a little higher or lower each time)
+        this.audio.playEffect('boing', (Math.random() - 0.5) * 260)
       } else {
         b.vy = Math.max(b.vy - GRAVITY * this.rules.gravity * dt, -TERMINAL * this.rules.gravity)
         // Feather Fall: a slow drift down, no fall damage
@@ -1436,6 +1463,7 @@ export default class Control {
       if (fell > LAND_DROP) {
         this.stepDist = 0
         this.footstep(b, Math.min(1.6, 1 + fell * 0.15), 0.85)
+        if (fell > BONK_DROP) this.audio.playEffect('bonk', (Math.random() - 0.5) * 200)
       } else if (b.onGround && this.stepDist >= STEP_EVERY) {
         this.stepDist = 0
         this.footstep(b, this.sprinting ? 1.1 : 1, 1)
@@ -1471,10 +1499,12 @@ export default class Control {
       this.wasAirborne = true
     }
 
-    // the void: back up into the sky above
+    // the void: back up into the sky above (Build Ground: back to the lobby)
     if (b.y < -64) {
       this.survival.damage(4)
-      if (!this.survival.dead) this.teleport(b.x, 100, b.z)
+      const s = this.voidSpot
+      if (s) this.teleport(s.x, s.y, s.z)
+      else if (!this.survival.dead) this.teleport(b.x, 100, b.z)
     }
 
     this.jumpWas = k.jump
@@ -1584,6 +1614,9 @@ export default class Control {
       performance.clearMarks('mb:playable')
       performance.mark('mb:playable')
       this.onPlayable?.()
+    } else if (this.jumpWait) {
+      this.jumpWait = false
+      this.settle()
     }
     // the land round the player still being drawn behind the world-entering screen: wait on the block
     if (this.held) return

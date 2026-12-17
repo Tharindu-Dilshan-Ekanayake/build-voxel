@@ -36,7 +36,7 @@ export const QUEUE_OFFER_MS = envInt('WORLD_QUEUE_OFFER_SECONDS', 30, 3, 600) * 
 export const isMember = (rec: Pick<PlayerRecord, 'member' | 'playtime'> | null | undefined, key: string | null, creator: string | null | undefined) =>
   !!key && (key === creator || rec?.member === true || (rec?.playtime ?? 0) >= MEMBER_SECONDS)
 
-/** the seats a player may take: members also the reserved ones; `cap`: a world with that many seats, none reserved (Plot Build) */
+/** the seats a player may take: members also the reserved ones; `cap`: a world with that many seats, none reserved (Build Ground) */
 export const seatLimit = (member: boolean, cap?: number) => (cap !== undefined ? cap : member ? MAX_ONLINE : PUBLIC_SEATS)
 
 export type Waiting = { key: string; member: boolean; since: number; offerUntil: number }

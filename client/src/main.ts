@@ -1,14 +1,15 @@
 // first: the stand-ins older browsers need (before any other module runs)
 import './polyfills'
 import { boxity } from './bloxity'
-import { bootDone, bootFail, bootStep } from './boot'
+import { bootFail, bootStep } from './boot'
 import Core from './core'
 import Control from './control'
 import Player from './player'
 import VoxelTerrain from './voxel'
-import { blockIcon, paintAtlas, paintAtlasIdle } from './voxel/atlas'
+import { blockIcon, paintAtlasIdle } from './voxel/atlas'
 import { setWaterView, terrainUniforms, warmTerrain } from './voxel/material'
 import LampHalos from './voxel/halos'
+import LobbyBoards from './lobby/boards'
 import { addHeldLight, beginHeldLights, endHeldLights, heldGlow } from './voxel/heldLight'
 import Sky, { NO_SKY_EVENT, setSkyColor, type SkyEvent } from './sky'
 import { eventKnobs } from './events'
@@ -16,7 +17,7 @@ import { knobNumber, knobString, knobTurned, type EventWeather, type KnobValues 
 import Weather from './weather'
 import UI from './ui'
 import Audio from './audio'
-import Network, { preloadMultiplayer } from './network'
+import Network, { warmJoin } from './network'
 import { startOnlineCount } from './network/online'
 import FirstPersonHand, { type HandState } from './hand'
 import BlockParticles from './particles'
@@ -26,7 +27,7 @@ import type { EffectName } from './audio/effects'
 import { OPAQUE } from '../../server/src/sim/blocks.ts'
 import { ACT_BOW, ACT_EAT, ACT_GUARD, ACT_HURT, ACT_MINE, ACT_SIT, ACT_SNEAK, ACT_SPRINT, DAY_LENGTH, HEIGHT, SEA_LEVEL } from '../../server/src/sim/constants.ts'
 import { MIDNIGHT, SUN_SETS, daylight, isDaytime, timeOfDay } from '../../server/src/sim/time.ts'
-import GameWorld from './world'
+import GameWorld, { LOCAL_SKY_TIME } from './world'
 import { setBlockIconPainter, warmIcons } from './items'
 import { quality } from './bloxity/quality'
 import { avatarWarmKit, preloadAvatarLoaders, setHeldModels } from './bloxity/avatar'
@@ -35,20 +36,18 @@ import { options } from './ui/options/store'
 // the UI font: Pixelify Sans (SIL Open Font License 1.1), ~8 KB woff2 for Latin
 import '@fontsource/pixelify-sans/400.css'
 import './style.css'
-import { paintTitleBackground, showTitlePhoto } from './ui/titlebg'
 import { frameClock, isMobile } from './utils'
 import { stepKindOf } from './audio/underfoot'
 import { supportBlock } from './control/physics'
-import { Color } from 'three'
+import { Color, type BufferGeometry, type Mesh, type Object3D } from 'three'
+import { publicWayIn } from './ui/rooms'
 
 // boot timeline (performance marks 'mb:*': read by the load-time test; a handful, once)
 performance.mark('mb:main')
-// the title picture: a still photo of the most beautiful spot in the world (the game's own render);
-// the smaller one on phones, LOW and small screens. (The picture painted in code for while it downloads
-// is painted after the menu first shows, and only if the photo is not in by then)
-showTitlePhoto(isMobile || quality.get().name === 'LOW' || Math.max(screen.width, screen.height) * devicePixelRatio < 1500)
 // block item icons: drawn from the atlas when first shown (none at boot)
 setBlockIconPainter(blockIcon)
+// the way into a room starts now, beside the engine's start (network warmJoin: no title page)
+warmJoin(publicWayIn())
 
 // content is data (server/src/sim/content): every recipe, drop and item reference must resolve.
 // Checked in dev only (and by the server at every start): left out of the production bundle.
@@ -61,14 +60,22 @@ if (import.meta.env.DEV) {
 }
 
 /**
- * The platform SDK's script loads beside this one (index.html: async; on a slow phone it is in 1.5 s
- * after the game's code). The engine and the terrain worker start meanwhile; the SDK is waited for only
- * before its first use (boxity.init). Failed or blocked: the game runs without it (15 s at most).
+ * The platform SDK's script loads beside this one (index.html: async). The engine and the terrain worker
+ * start meanwhile. The menu waits for it SDK_MENU_WAIT_MS at most (from the third-party server it can
+ * take seconds more on a slow phone); later it is taken in when it comes (boxity.init), and joining a
+ * room waits for it (boxity.ready). Failed, blocked or 15 s: the game runs without it.
  */
-const sdkArrived = () => {
-  const w = window as unknown as { __sdkLoad?: Promise<boolean> }
-  return Promise.race([w.__sdkLoad ?? Promise.resolve(false), new Promise<boolean>(resolve => setTimeout(() => resolve(false), 15000))])
-}
+const SDK_MENU_WAIT_MS = 1500
+const sdkLoad = Promise.race([
+  (window as unknown as { __sdkLoad?: Promise<boolean> }).__sdkLoad ?? Promise.resolve(false),
+  new Promise<boolean>(resolve => setTimeout(() => resolve(false), 15000))
+])
+// (a script that loaded but made no SDK is the same as none: giveUp after init is a no-op only once it took)
+void sdkLoad.then(() => {
+  boxity.init()
+  boxity.giveUp()
+})
+const sdkArrived = () => Promise.race([sdkLoad, new Promise<boolean>(resolve => setTimeout(() => resolve(false), SDK_MENU_WAIT_MS))])
 bootStep('Starting engine...', 75)
 // boot yields to the browser between its big steps: the loading bar moves, and the terrain worker
 // (which can only start loading once the page yields) generates the title world while the menu is built
@@ -96,6 +103,9 @@ const player = new Player()
 const audio = new Audio(camera)
 // the terrain worker: its script downloads and starts while the SDK is still on its way
 const terrain = new VoxelTerrain(scene, camera)
+// the block pictures: this device's copy from last time, else painted by the terrain worker (off this
+// thread) while the room is joined
+paintAtlasIdle(terrain.paintAtlas)
 
 // Boxity: init() once, before any other SDK namespace is used
 await sdkArrived()
@@ -108,16 +118,7 @@ const weather = new Weather(scene, camera)
 weather.onStrike = distance => audio.thunder(distance)
 const control = new Control(scene, camera, player, terrain, audio)
 
-// the title screen shows a still photo (above). The live world behind the menu that the photo was
-// taken from is dev tooling only now (?titleworld=1: re-taking the photo, A/B checks): in a real
-// game nothing is generated or drawn until a world is entered.
-const liveTitle = import.meta.env.DEV && new URLSearchParams(location.search).has('titleworld')
-const titleWorld = liveTitle
-  ? new (await import('./ui/titleworld')).default(terrain, camera, () => !ui.playing && !!ui.menu?.classList.contains('start') && !ui.menu.classList.contains('hidden'))
-  : null
-if (titleWorld && !new URLSearchParams(location.search).get('roomId')) titleWorld.preload()
-// (that dev-only live world draws blocks behind the menu at once: their pictures painted now)
-if (titleWorld) paintAtlas()
+// no title page (the user, 2026-12-16): nothing is generated or drawn until the room's lobby comes in
 await nextTask()
 
 // multiplayer (Colyseus through the Boxity matchmaker)
@@ -177,6 +178,8 @@ const particles = new BlockParticles(
 // lamps glow at night (MEDIUM / HIGH: one draw call, at most 64 halos; none by day)
 const halos = new LampHalos(terrain)
 scene.add(halos.mesh)
+// the lobby's big boards ("BUILD YOUR OWN THING"): one mesh, painted after the first frame
+const boards = new LobbyBoards(scene)
 control.onBroken = (x, y, z, id) => particles.burst(x, y, z, id)
 // a block put down: a little dust puffs out round its foot
 control.onPlaced = (x, y, z, id) => particles.settle(x, y, z, id)
@@ -227,7 +230,7 @@ world.onSpell = (kind, x, y, z) => {
   const p = camera.position
   if (s[3] && (x - p.x) ** 2 + (y - p.y) ** 2 + (z - p.z) ** 2 < 24 * 24) audio.playEffect(s[3])
 }
-/** what the player's eyes do to the sky (no allocation per frame; Plot Build has no realms or tints) */
+/** what the player's eyes do to the sky (no allocation per frame; Build Ground has no realms or tints) */
 const skyMood = { cinder: false, vision: false, dark: false, drift: false, cave: 0, tint: new Color(1, 1, 1), tintK: 0 }
 // how deep under rock the eye is (sky/index.ts: cave fog, a nearer far plane, no sky): measured 4x a second
 // from the height map (the eye 3+ blocks under the land's top over it and round it), eased
@@ -325,23 +328,77 @@ const guardTriangles = (dt: number) => {
   }
 }
 
-// all the shaders at once while a world is entered (the models were just built): compiled and linked
-// in the GPU process alongside the loading, instead of one stall per new kind of thing mid-play
+// The shaders, compiled ahead: each new kind of thing's first draw was otherwise a stall in the first
+// seconds of play (and the first dive). renderer.compile does them all in one go, and waits there for the
+// GPU to link each new program: about 30, a second in one piece on a slow phone (2026-12-16), right while
+// the room was being joined. So they go in small tasks from the first frame (warmShadersSoon), the page
+// free in between: the local lobby's entering screen waits for them, and entering another world finishes
+// what is left at once (ui.warmShaders).
 let shadersWarm = false
-ui.warmShaders = () => {
-  if (shadersWarm) return
-  shadersWarm = true
-  // the block pictures finished first (normally long done in the menu's idle moments): the warm-up
-  // draws with them, so the GPU copy made here is the final one
-  paintAtlas()
+let warmLeft: Object3D[] | null = null
+let warmGeometry: BufferGeometry | null = null
+/** what will be drawn: the scene's meshes (the hand's too), the terrain's and the other players' avatars (they come later) */
+const warmObjects = () => {
   hand.setWarm(true)
-  // (and the other players' avatars, which arrive later: their kinds of mesh, in the same compile)
-  const avatars = avatarWarmKit()
-  scene.add(avatars)
-  warmTerrain(renderer, scene, camera)
-  scene.remove(avatars)
+  const list: Object3D[] = []
+  scene.traverse(o => {
+    if ((o as Mesh).material) list.push(o)
+  })
   hand.setWarm(false)
+  const terrainKit = warmTerrain()
+  warmGeometry = terrainKit[0].geometry
+  return list.concat(terrainKit, avatarWarmKit().children)
 }
+/**
+ * renderer.compile walks the scene twice: its lights (all of them: the program made is the one drawing
+ * will use), then every material. For this one call the second walk sees only `o`. (Put back by
+ * assignment, never `delete`: a deleted property turns the scene into a slow dictionary object for V8,
+ * and the renderer reads the scene every frame.)
+ */
+const walkAll = scene.traverse
+const compileOne = (o: Object3D) => {
+  scene.traverse = (visit: (o: Object3D) => void) => visit(o)
+  try {
+    renderer.compile(scene, camera)
+  } finally {
+    scene.traverse = walkAll
+  }
+}
+/** compile what is left, a task's worth: new programs until `budget` ms have gone (at least one; Infinity: all). More to do: true */
+const warmStep = (budget: number) => {
+  if (shadersWarm) return false
+  const list = (warmLeft ??= warmObjects())
+  const t0 = performance.now()
+  let programs = renderer.info.programs?.length ?? 0
+  while (list.length) {
+    compileOne(list.pop()!)
+    const now = renderer.info.programs?.length ?? 0
+    if (now === programs) continue
+    programs = now
+    if (performance.now() - t0 >= budget) break
+  }
+  if (list.length) return true
+  shadersWarm = true
+  warmLeft = null
+  warmGeometry?.dispose()
+  performance.mark('mb:warm')
+  return false
+}
+/**
+ * the shaders a task at a time: under the entering screen (the local lobby waits for them) up to 40 ms of
+ * programs a task, back to back; in play one program a task, a frame apart
+ */
+const warmShadersSoon = () => {
+  const step = () => {
+    const loading = ui.enterScreen.open
+    if (warmStep(loading ? 40 : 0)) setTimeout(step, loading ? 0 : 16)
+  }
+  step()
+}
+ui.warmShaders = () => warmStep(Infinity)
+// the local lobby opens at boot without the all-at-once compile (a second's stall on a slow phone): its
+// entering screen waits for the programs compiled a task at a time (warmShadersSoon) instead
+ui.enterScreen.waitFor = () => shadersWarm
 
 
 // Boxity ad breaks: freeze the simulation and mute; resume afterwards
@@ -361,6 +418,7 @@ boxity.onProportions.on(() => network.sendAvatar())
 
 // another player hurt (a blow, an arrow, a fall...): their cry from where they are (they flash red: remotePlayers)
 network.remotePlayers.onHurt = (x, y, z) => audio.playEffectAt('hurt', x, y, z, 16)
+network.onJoined = () => audio.playEffect('bloop')
 // another player's footstep, on what they walk on (their position is eased between updates: a little slack)
 network.remotePlayers.onStep = (x, y, z) => {
   const kind = stepKindOf(supportBlock(terrain, x, y, z, 0.3))
@@ -409,6 +467,8 @@ network.onKnobs = m => eventKnobs.fromRoom(m)
  * there over a few seconds (fast at first, settling gently); entering a world it is there at once.
  */
 let shownHour: number | null = null
+/** the local lobby was on (its midday sky): once the room is in, the sky sweeps to the room's hour */
+let skyLocal = false
 const easeEventHour = (realTime: number, delta: number, snap: boolean) => {
   const real = timeOfDay(realTime)
   if (shownHour === null) {
@@ -440,7 +500,7 @@ boxity.onUser.on(() => void network.onUserChanged())
 
 // dev-only handle for local tooling (perf readouts, headless tests); stripped from production builds
 if (import.meta.env.DEV) {
-  ;(window as unknown as { __game: unknown }).__game = { renderer, scene, camera, terrain, control, network, ui, world, sky, weather, quality, hand, titleWorld, boxity, options, eventKnobs }
+  ;(window as unknown as { __game: unknown }).__game = { renderer, scene, camera, terrain, control, network, ui, world, sky, weather, quality, hand, boxity, options, eventKnobs }
 }
 
 let loadingEnded = false
@@ -472,7 +532,6 @@ let lastTick = 0
   frameClock.now = now
 
   control.update(now)
-  titleWorld?.update(delta, core.contextLost)
   terrain.update()
   network.update()
   world.update(delta)
@@ -483,25 +542,30 @@ let lastTick = 0
   if ((caveTimer -= delta) <= 0) {
     caveTimer = 0.25
     const p = camera.position
-    caveTarget = ui.playing && !titleWorld?.active && terrain.isReady(p.x, p.z) ? caveDepth(p.x, p.y, p.z) : 0
+    caveTarget = ui.playing && terrain.isReady(p.x, p.z) ? caveDepth(p.x, p.y, p.z) : 0
   }
   skyMood.cave += (caveTarget - skyMood.cave) * Math.min(1, delta * 1.5)
   if (skyMood.cave < 0.001) skyMood.cave = 0
   // Boxity events: the room's server's values
   eventKnobs.use(!ui.playing ? 'none' : world.online ? 'room' : 'local')
+  if (world.local !== skyLocal) {
+    if (skyLocal && world.online) shownHour ??= timeOfDay(LOCAL_SKY_TIME)
+    skyLocal = world.local
+  }
   easeEventHour(world.skyTime, delta, !ui.playing)
   weather.light = 0.3 + 0.7 * sky.daylight
-  weather.update(delta, now, world.time, terrain.world, ui.playing && terrain.active && !titleWorld?.active, eye === 'air')
-  // (the sky's clock: Creative's sun / moon moves it apart from the world's time)
-  sky.update(titleWorld?.active ? titleWorld.view.time : world.skyTime, terrain.radius, eye, skyMood, weather.sky, titleWorld?.active ? NO_SKY_EVENT : skyEvent)
+  weather.update(delta, now, world.time, terrain.world, ui.playing && terrain.active, eye === 'air')
+  // (the sky's clock: day and night come round on their own; a night slept through moves it apart from the world's time)
+  sky.update(world.skyTime, terrain.radius, eye, skyMood, weather.sky, skyEvent)
   world.renderer.entityLight = Math.max(0.2, sky.ambient.intensity + sky.sunLight.intensity)
-  halos.update(camera.position, terrainUniforms.uNight.value as number, ui.playing && !titleWorld?.active && quality.get().name !== 'LOW', now / 1000)
+  halos.update(camera.position, terrainUniforms.uNight.value as number, ui.playing && quality.get().name !== 'LOW', now / 1000)
+  boards.update(camera.position.x, camera.position.z, ui.playing && world.ground, terrain.radius, sky.daylight)
   setWaterView(control.eyeInWater)
   ui.setBurning(world.effects.burning)
   ui.update()
 
   particles.update(delta)
-  drips.update(delta, camera.position.x, camera.position.y, camera.position.z, ui.playing && terrain.active && !titleWorld?.active)
+  drips.update(delta, camera.position.x, camera.position.y, camera.position.z, ui.playing && terrain.active)
   beams.update(delta, camera.position.x, camera.position.z)
   audio.setPlaying(ui.playing && !control.survival.dead)
   if ((placeTimer -= delta) <= 0) {
@@ -544,8 +608,8 @@ let lastTick = 0
     (control.survival.hurtFlash ? ACT_HURT : 0)
 
   renderer.info.reset()
-  // on the title (no world, no live title world) there is nothing to draw behind the photo
-  const idleTitle = !ui.playing && !terrain.active && !titleWorld?.active
+  // between rooms (no world: under the boot or connect screen) there is nothing to draw
+  const idleTitle = !ui.playing && !terrain.active
   // the hand is drawn in the same pass, last (one render call a frame)
   hand.prepare()
   if (!idleTitle) renderer.render(scene, camera)
@@ -557,30 +621,26 @@ let lastTick = 0
   if (!loadingEnded) {
     loadingEnded = true
     performance.mark('mb:frame')
-    // the block textures: painted now that the menu shows, a few at a time in idle moments (entering a
-    // world first finishes them at once)
-    paintAtlasIdle()
-    // the avatar model loaders (their own chunk): Plot Build joins a room at once, avatars come right after
+    // the lobby's boards: painted and put on the GPU while the room is joined (under the boot screen)
+    setTimeout(() => void boards.paint(renderer), 300)
+    // the avatar model loaders (their own chunk): Build Ground joins a room at once, avatars come right after
     preloadAvatarLoaders()
     // the sound system once the menu is up (the browser's audio engine held the menu back about 0.4 s
     // on a slow phone, and it stays silent until the first tap anyway; a tap before this makes it)
     setTimeout(() => audio.start(), 1000)
-    // the painted title picture, for a slow line or offline: a quarter second on a slow phone, so only if
-    // the photo (asked for at boot, 68 KB) is still not in a moment after the menu shows
-    setTimeout(() => document.body.classList.contains('title-photo') || paintTitleBackground(), 1200)
     // the icons and creature models nobody has shown yet: built in idle moments once the title has settled
-    // in the menus (title, pause); in play only when a frame leaves plenty of idle time (a fast
-    // computer): one model or a few icons take longer than a frame on a slow phone
-    const mayWarm = (idle?: IdleDeadline) => !ui.playing || ui.menuOpen || (!!idle && !idle.didTimeout && idle.timeRemaining() >= 10)
-    // the creature models start soon: a player who taps Multiplayer within a few seconds would otherwise
-    // meet all 39 being built at once when the world opens (about 0.9 s on a slow phone)
-    setTimeout(() => world.renderer.warmModels(mayWarm), 600)
-    // the shaders too, once the title has settled (half a second on a slow phone, off the way into a world)
-    setTimeout(() => ui.playing || ui.warmShaders?.(), 2500)
-    setTimeout(() => {
-      warmIcons(mayWarm)
-      preloadMultiplayer()
-    }, 3000)
+    // in the menus (pause) and screens (the inventory); in play only when a frame leaves plenty of idle
+    // time on a computer above LOW: one model or a few icons take longer than a frame on a slow phone (with
+    // 1500+ items the warming went on for most of a minute of play there, 2026-12-16)
+    const mayWarm = (idle?: IdleDeadline) =>
+      !ui.playing || ui.menuOpen || ui.anyScreenOpen() || (quality.get().name !== 'LOW' && !!idle && !idle.didTimeout && idle.timeRemaining() >= 10)
+    // the creature models: none in Build Ground (sim/session.ts: no creatures come; the local lobby is a
+    // Build Ground world from the start), elsewhere in idle moments (a model wanted is built when first seen)
+    if (!world.ground) setTimeout(() => world.renderer.warmModels(mayWarm), 600)
+    // the shaders, one new program per task from now: the local lobby's entering screen waits for them
+    // (the land comes from the worker meanwhile), a room entered later finishes the rest at once
+    setTimeout(warmShadersSoon, 0)
+    setTimeout(() => warmIcons(mayWarm), 3000)
     // "N playing now" on the title: ask while on the menu, say hello once a minute while in a world
     const onlineEl = document.querySelector<HTMLElement>('#online-count')
     if (onlineEl) {
@@ -594,6 +654,7 @@ let lastTick = 0
       )
     }
     boxity.loadingEnd()
-    bootDone()
+    // the boot screen goes once the room's lobby is in too (ui: no title page)
+    ui.firstFrame()
   }
 })()

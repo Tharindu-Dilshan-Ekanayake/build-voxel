@@ -3,8 +3,11 @@
  * them, so an id never changes once released; new blocks take free numbers (unloaded = 255).
  */
 
-/** block ids are 0 .. BLOCK_LIMIT - 1 (lookup tables are this long) */
-export const BLOCK_LIMIT = 4096
+/**
+ * block ids are 0 .. BLOCK_LIMIT - 1 (lookup tables are this long). At most 8191: the mesher's greedy key
+ * keeps id + 1 in 13 bits (client/src/voxel/mesher.ts gKey)
+ */
+export const BLOCK_LIMIT = 8191
 
 export const RENDER_NONE = 0
 export const RENDER_CUBE = 1
@@ -28,6 +31,29 @@ export const TINT_SPRUCE = 4
 export const TINT_WATER = 5
 /** grass colour on every face (short grass plants) */
 export const TINT_PLANT = 6
+/**
+ * paint (data/paint.ts): TINT_PAINT + colour (data/building.ts COLORS order) multiplies a light texture by
+ * that colour, PAINT_RGB (r g b, 0-255, three a colour): 16 colours of a material from one texture
+ */
+export const TINT_PAINT = 16
+export const PAINT_RGB = [
+  255, 255, 255, // white
+  178, 180, 176, // light gray
+  104, 108, 114, // gray
+  46, 46, 52, // black
+  142, 94, 58, // brown
+  200, 54, 48, // red
+  244, 132, 36, // orange
+  252, 214, 64, // yellow
+  134, 204, 44, // lime
+  88, 128, 40, // green
+  34, 160, 168, // cyan
+  86, 190, 234, // light blue
+  64, 76, 192, // blue
+  144, 58, 200, // purple
+  210, 84, 200, // magenta
+  248, 160, 190 // pink
+]
 
 export const B = {
   air: 0,

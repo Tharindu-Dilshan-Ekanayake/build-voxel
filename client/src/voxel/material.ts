@@ -18,9 +18,10 @@ const MAX_HELD = 4
 
 /**
  * sky light (x, times daylight) and warm block light (y), both 0-1, through the curve; at least uAmbient.
- * At night in the open (uNight times the sky light there) a lamp's light pools: warmer, full near it and
- * falling off sooner into the blue moonlight, so each lamp is seen; under rock (no sky light) a torch
- * lights as far as ever.
+ * At night in the open (uNight times the sky light there) a lamp's light is warmer and a little stronger
+ * near it, still reaching well out round it ("the lamps should light the lobby nicely at night",
+ * 2026-12-16: the earlier squared fall-off left the space between lamps dark); under rock (no sky light) a
+ * torch lights as it always did.
  */
 const LIGHT_CURVE = /* glsl */ `
 uniform float uSky;
@@ -29,7 +30,7 @@ uniform vec3 uAmbient;
 uniform float uNight;
 vec3 lightCurve(float sky, float block) {
   float k = uNight * sky;
-  float b = mix(block, min(block * block * 1.15, 1.0), k);
+  float b = mix(block, min(pow(block, 1.2) * 1.12, 1.0), k);
   // (a lamp's own faces, at full light, keep their colour: only what it shines on turns warm)
   vec3 warm = mix(vec3(1.0, 0.93, 0.82), vec3(1.0, 0.82, 0.6), k * step(block, 0.99));
   // at most full light: a lightning flash pushes uSky past 1, and the curve (and the grade after it)
@@ -189,16 +190,11 @@ const waterBelow = waterMaterial.clone()
 waterBelow.side = THREE.BackSide
 
 /**
- * Compile the terrain's shaders while a world is entered: renderer.compile only sees what is in the
- * scene, and the land's meshes arrive with the first chunks, after it; each shader was then a stall in
- * the first seconds of play (and on the first dive).
+ * Stand-ins for the terrain's meshes, for the shader warm-up (main.ts): the land's meshes arrive with the
+ * first chunks, after it, and each of its shaders was then a stall in the first seconds of play (and on
+ * the first dive). One empty geometry for all: disposed once they are compiled.
  */
-export const warmTerrain = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) => {
+export const warmTerrain = () => {
   const g = new THREE.BufferGeometry()
-  const warm = new THREE.Group()
-  for (const m of [opaqueMaterial, cutoutMaterial, waterMaterial, waterBelow]) warm.add(new THREE.Mesh(g, m))
-  scene.add(warm)
-  renderer.compile(scene, camera)
-  scene.remove(warm)
-  g.dispose()
+  return [opaqueMaterial, cutoutMaterial, waterMaterial, waterBelow].map(m => new THREE.Mesh(g, m))
 }

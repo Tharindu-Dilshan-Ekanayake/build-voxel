@@ -121,6 +121,17 @@ export const COLLIDE_TOP = new Float32Array(BLOCK_LIMIT).fill(1)
 
 /** texture names in atlas order; FACE_TILES[id * 6 + face] = tile index */
 export const TEXTURE_NAMES: string[] = []
+/** a texture's tile, made the first time it is asked for (a map: thousands of blocks, a thousand textures) */
+const TEXTURE_TILE = new Map<string, number>()
+const tileOf = (t: string) => {
+  let i = TEXTURE_TILE.get(t)
+  if (i === undefined) {
+    i = TEXTURE_NAMES.length
+    TEXTURE_NAMES.push(t)
+    TEXTURE_TILE.set(t, i)
+  }
+  return i
+}
 export const FACE_TILES = new Int16Array(BLOCK_LIMIT * 6).fill(-1)
 /** shapes with crossed planes inside (a pot's plant, a campfire's flames): tile index (-1 none), inset, y0, y1 */
 export const CROSS_TILE = new Int16Array(BLOCK_LIMIT).fill(-1)
@@ -145,23 +156,17 @@ for (const d of BLOCK_DEFS) {
   for (let f = 0; f < 6; f++) {
     const t = d.faces[f]
     if (!t) continue
-    let i = TEXTURE_NAMES.indexOf(t)
-    if (i < 0) {
-      i = TEXTURE_NAMES.length
-      TEXTURE_NAMES.push(t)
-    }
-    FACE_TILES[d.id * 6 + f] = i
+    FACE_TILES[d.id * 6 + f] = tileOf(t)
   }
 }
 
+/** blocks drawn with a texture per box (BlockData.boxTiles: beds): each box's tile, in the order of their boxes */
+export const BOX_TILES: (Int16Array | undefined)[] = []
+for (const b of BLOCK_DATA) if (b?.boxTiles) BOX_TILES[b.id] = Int16Array.from(b.boxTiles, tileOf)
+
 for (const b of BLOCK_DATA) {
   if (!b?.cross) continue
-  let i = TEXTURE_NAMES.indexOf(b.cross.texture)
-  if (i < 0) {
-    i = TEXTURE_NAMES.length
-    TEXTURE_NAMES.push(b.cross.texture)
-  }
-  CROSS_TILE[b.id] = i
+  CROSS_TILE[b.id] = tileOf(b.cross.texture)
   CROSS_BOX[b.id * 3] = b.cross.inset
   CROSS_BOX[b.id * 3 + 1] = b.cross.y0
   CROSS_BOX[b.id * 3 + 2] = b.cross.y1
@@ -276,6 +281,8 @@ for (let f = 0; f < 4; f++) {
   for (let c = 0; c < 16; c++) PLACE_VARIANT[B.banner_0 + c * 4 + f] = 1
 }
 for (let i = 0; i < 64; i++) PLACE_VARIANT[B.big_painting_0 + i] = 1
+// modern world (2026-12): road markings lie the way the player looks (data/city.ts)
+for (const b of BLOCK_DATA) if (b?.turn) PLACE_VARIANT[b.id] = 1
 // lights (2026-12): a wall lamp on any side
 for (let f = 0; f < 4; f++) PLACE_VARIANT[B.wall_lamp_n + f] = 1
 

@@ -10,59 +10,32 @@ body {
 }
 
 /*
- * the title screen: a still photo of the most beautiful spot in the world (ui/titlebg: the game's own
- * render) behind a soft vignette. Until it has decoded, an original landscape painted in code shows
- * (scaled up pixelated); the photo then fades in over it. Nothing moves: no repaints on the title.
+ * Build Ground has no title page (the user, 2026-12-16): the game loads straight into a room's lobby.
+ * .menu is the pause menu (Esc): Resume, the room choices (Public Room / Play Alone / With Friends),
+ * Options. Its buttons are carved stone with a green glow on hover.
  */
-.menu.start {
-  background-color: #345ca6;
-  background-image: var(--title-photo, none);
-  background-repeat: no-repeat;
-  background-size: cover;
-  background-position: center;
-  isolation: isolate;
-  overflow: hidden;
+.menu-title {
+  margin: -6vh 0 3vh;
+  font-size: clamp(28px, 5vw, 44px);
+  letter-spacing: 0.08em;
+  color: #ececec;
+  text-shadow: 0 3px 0 #2c2c2c, 0 6px 0 #161616, 0 10px 18px rgba(0, 0, 0, 0.45);
 }
-.menu.start::before {
-  content: '';
-  position: absolute;
-  inset: -3% -6%;
-  z-index: -2;
-  background-image: var(--title-bg, linear-gradient(#345ca6, #f6c896));
-  background-repeat: no-repeat;
-  background-size: cover;
-  background-position: center bottom;
-  image-rendering: pixelated;
+.menu-room {
+  margin: -1.5vh 0 2.5vh;
+  padding: 4px 14px;
+  font-size: 0.95rem;
+  color: #fff;
+  background: rgba(0, 0, 0, 0.45);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  text-shadow: 1px 1px 0 #000;
 }
-body.title-photo .menu.start::before { opacity: 0; }
-.menu.start::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse at 50% 42%, transparent 35%, rgba(8, 12, 30, 0.55) 100%),
-    linear-gradient(rgba(10, 16, 40, 0.25), transparent 30%, transparent 70%, rgba(0, 0, 0, 0.35));
-}
-/* the live title world (ui/titleworld): the painted picture fades out once the real one has loaded */
-.menu.start { transition: background-color 1.2s ease; }
-.menu.start::before { transition: opacity 1.2s ease; }
-body.title-live .menu.start { background-color: transparent; background-image: none; }
-body.title-live .menu.start::before { opacity: 0; }
-body.title-live .menu.start::after,
-body.title-photo .menu.start::after {
-  background:
-    radial-gradient(ellipse at 50% 42%, transparent 45%, rgba(8, 12, 30, 0.45) 100%),
-    linear-gradient(rgba(10, 16, 40, 0.2), transparent 30%, transparent 75%, rgba(0, 0, 0, 0.3));
-}
-.menu:not(.start) .title-logo,
-.menu:not(.start) .menu-foot { display: none; }
-/* how many are playing now (single player and multiplayer): bottom left of the title, above the version line */
+.menu-room:empty { display: none; }
+/* how many are playing now: bottom left of the pause menu */
 .online-count {
   position: absolute;
   left: 12px;
-  bottom: calc(34px + var(--safe-b, 0px));
+  bottom: calc(14px + var(--safe-b, 0px));
   display: flex;
   align-items: center;
   gap: 8px;
@@ -74,73 +47,15 @@ body.title-photo .menu.start::after {
   text-shadow: 1px 1px 0 #000;
   pointer-events: none;
 }
-.online-count.hidden, .menu:not(.start) .online-count { display: none; }
+.online-count.hidden { display: none; }
 .online-count i { width: 10px; height: 10px; border-radius: 50%; background: #4be04b; box-shadow: 0 0 0 2px rgba(75, 224, 75, 0.3), 0 0 8px #4be04b; }
-@media (max-height: 520px) { .online-count { bottom: 28px; font-size: 12px; padding: 3px 9px 3px 8px; } }
-/*
- * a screen under 720 px tall (a laptop with its browser bars, a small window): the logo starts higher and is
- * smaller (it is sized by the height too), so the mode cards and Options / Guide / Achievements stay on it
- * (at 1366 x 600 that row was below the bottom). 720 px and taller: as before.
- */
-.title-logo { position: relative; margin: calc(-9vh - max(0px, (720px - 100vh) * 0.35)) 0 3.5vh; }
-.logo {
-  position: relative;
-  margin: 0;
-  font-family: 'Pixelify Sans', Avenir, Helvetica, Arial, sans-serif;
-  font-size: clamp(44px, min(9.5vw, 15.5vh), 112px);
-  line-height: 1;
-  letter-spacing: 0.06em;
-  /* the letters' depth below, the stone face on top (::after) */
-  color: #3b3b3b;
-  text-shadow: 0 3px 0 #2c2c2c, 0 6px 0 #222, 0 9px 0 #161616, 0 12px 0 #0c0c0c, 0 18px 24px rgba(0, 0, 0, 0.45);
-}
-.logo::after {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  /* a solid face: the pixel font's glyphs are overlapping squares, which text clipping renders with holes */
-  color: #ececec;
-  text-shadow: 0 -2px 0 #ffffff, 0 2px 0 #b8b8b8;
-}
-.tagline {
-  display: inline-block;
-  margin-top: 16px;
-  padding: 5px 18px;
-  font-size: clamp(13px, 1.6vw, 18px);
-  color: #fff;
-  text-shadow: 1px 1px 0 #1e4a12;
-  background: linear-gradient(#5fc23f, #3e8f2a);
-  border: 2px solid #1e4a12;
-  box-shadow: inset 0 2px 0 #8be06b, inset 0 -2px 0 #2c6a1e, 0 4px 0 rgba(0, 0, 0, 0.3);
-  animation: tagline-float 2.6s ease-in-out infinite;
-}
-@keyframes tagline-float {
-  0%, 100% { transform: translateY(0) rotate(-1.5deg); }
-  50% { transform: translateY(-4px) rotate(1.5deg); }
-}
+@media (max-height: 520px) { .online-count { font-size: 12px; padding: 3px 9px 3px 8px; } }
 .menu-row { display: flex; gap: 8px; width: min(324px, 80vw); justify-content: space-between; }
 .menu-row .button { width: calc(50% - 4px); box-sizing: border-box; }
-/* the title's row of three (Options, Guide, Achievements): as wide as Quick Join above it (as the mode cards
-   on the first step) and centred under it. A button takes the room its words need and the three share what
-   is left, so the row is never wider than itself: it was 300 px for two buttons and held 344 px of three,
-   which spilled out to the right (22 px off centre; off the screen of a narrow phone) */
-.menu.start .menu-row { width: min(360px, 88vw); flex-wrap: wrap; justify-content: center; }
-
-.menu-foot {
-  position: absolute;
-  left: 12px;
-  right: 12px;
-  bottom: 10px;
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.85);
-  text-shadow: 1px 1px 0 #000;
-  pointer-events: none;
-}
-/* the title buttons: carved stone, a little lift and a warm glow on hover */
-.menu.start .button {
+.menu .menu-row { width: min(360px, 88vw); flex-wrap: wrap; justify-content: center; }
+.menu .menu-row .button { flex: 1 1 0; width: auto; }
+.menu .menu-row .button.hidden { display: none; }
+.menu .button {
   width: min(300px, 80vw);
   box-sizing: border-box;
   background:
@@ -152,13 +67,7 @@ body.title-photo .menu.start::after {
   text-shadow: 2px 2px 0 #333;
   transition: transform 0.08s ease, filter 0.08s ease;
 }
-.menu.start .menu-row .button { flex: 1 1 auto; width: auto; }
-/* a narrow phone: smaller words and padding so the three still stand in one line */
-@media (max-width: 391px) {
-  .menu.start .menu-row { gap: 6px; }
-  .menu.start .menu-row .button { padding-inline: 6px; font-size: clamp(1rem, 4.9vw, 1.2rem); }
-}
-.menu.start .button:hover {
+.menu .button:hover {
   transform: translateY(-2px);
   background:
     repeating-conic-gradient(rgba(255, 255, 255, 0.05) 0 25%, transparent 0 50%) 0 0 / 6px 6px,
@@ -166,66 +75,47 @@ body.title-photo .menu.start::after {
   border-color: #9be87c #24581a #24581a #9be87c;
   box-shadow: 0 0 0 2px #fff, 0 6px 0 2px rgba(0, 0, 0, 0.3), 0 0 22px rgba(140, 255, 120, 0.35);
 }
-.menu.start .button:active { transform: translateY(1px); }
-/* Quick Join is the first and the biggest button: wider, taller, bigger letters, and green so it draws
-   the eye (one tap into the busiest world; Multiplayer, the lists, is the plain button under it) */
-.menu.start #quick-join {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
+.menu .button:active { transform: translateY(1px); }
+/* Resume: green, the first and biggest */
+.menu #play {
   width: min(360px, 88vw);
-  font-size: 1.7rem;
-  line-height: 1.1;
-  padding: 14px 10px 12px;
+  font-size: 1.5rem;
   background:
     repeating-conic-gradient(rgba(255, 255, 255, 0.05) 0 25%, transparent 0 50%) 0 0 / 6px 6px,
     linear-gradient(#5fc23f, #3e8f2a);
   border-color: #9be87c #24581a #24581a #9be87c;
-  box-shadow: 0 0 0 2px #111, 0 4px 0 2px rgba(0, 0, 0, 0.35), 0 0 18px rgba(140, 255, 120, 0.3);
   text-shadow: 2px 2px 0 #1d4a14;
 }
-.menu.start #quick-join:hover { filter: brightness(1.12); }
-.menu.start #quick-join:disabled { filter: saturate(0.6) brightness(0.9); cursor: progress; transform: none; }
-/* it could not join: the reason, red for a moment */
-.menu.start #quick-join.bad .quick-name { color: #ffd4d4; }
-.menu.start #quick-join .quick-sub { font-size: 0.8rem; font-weight: normal; opacity: 0.85; text-shadow: 1px 1px 0 #1d4a14; }
-/* while it connects the one line says what is happening */
-.menu.start #quick-join.busy .quick-sub { display: none; }
+.menu #play:hover { filter: brightness(1.12); }
+@media (max-width: 391px) {
+  .menu .menu-row { gap: 6px; }
+  .menu .menu-row .button { padding-inline: 6px; font-size: clamp(1rem, 4.9vw, 1.2rem); }
+}
 @media (max-height: 520px) {
-  .menu.start #quick-join { font-size: 1.3rem; padding: 8px 8px 6px; }
-  .menu.start #quick-join .quick-sub { font-size: 0.7rem; }
-  .title-logo { margin: -18vh 0 2vh; }
-  .logo { font-size: clamp(32px, 7vw, 64px); }
-  .tagline { margin-top: 8px; }
-  .menu.start .button { padding: 6px; margin-bottom: 8px; }
-  .menu-foot { font-size: 11px; }
-}
-@media (max-width: 600px) {
-  .menu-foot span:last-child { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .menu.start::before, .tagline { animation: none; }
+  .menu-title { margin: -14vh 0 1.5vh; font-size: 26px; }
+  .menu-room { margin: 0 0 1.5vh; font-size: 0.8rem; }
+  .menu .button { padding: 6px; margin-bottom: 8px; }
+  .menu #play { font-size: 1.2rem; }
 }
 
-.start #exit {
-  display: none;
+/* the way in could not be made (no server, a dropped connection, idle too long): the boot screen's look,
+   what happened, and a way back in (it tries again by itself when the server was the trouble) */
+.connect-screen .cs-msg {
+  z-index: 1;
+  max-width: min(460px, 88vw);
+  font-size: 16px;
+  line-height: 1.45;
+  text-align: center;
+  color: #e4e4ee;
+  text-shadow: 1px 1px 0 #000;
 }
-
-/* a short rise as a step comes in */
-.menu.start #quick-join,
-.menu.start #multiplayer,
-.menu.start #play { animation: menu-step-in 0.22s ease-out; }
-@keyframes menu-step-in {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .menu.start #quick-join,
-.menu.start #multiplayer,
-.menu.start #play { animation: none; }
-}
+.connect-screen .cs-retry { z-index: 1; min-height: 18px; font-size: 13px; color: #cfd6c8; text-shadow: 1px 1px 0 #000; }
+.connect-screen .cs-buttons { z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.connect-screen .cs-row { display: flex; gap: 8px; width: min(360px, 88vw); }
+.connect-screen .cs-row .button { flex: 1 1 0; width: auto; margin: 0; }
+.connect-screen .button { width: min(360px, 88vw); margin: 0; box-sizing: border-box; border: 2px solid; border-color: #b9b9b9 #4a4a4a #4a4a4a #b9b9b9; box-shadow: 0 0 0 2px #111; text-shadow: 2px 2px 0 #333; }
+.connect-screen .cs-play { font-size: 1.4rem; background: linear-gradient(#5fc23f, #3e8f2a); border-color: #9be87c #24581a #24581a #9be87c; text-shadow: 2px 2px 0 #1d4a14; }
+.connect-screen .button:disabled { filter: saturate(0.6) brightness(0.85); cursor: progress; }
 
 .menu {
   z-index: 1;
@@ -398,7 +288,7 @@ body.title-photo .menu.start::after {
 }
 .player-badge #player-name { overflow: hidden; text-overflow: ellipsis; }
 /* only on the title screen: in game (pause menu) the corner belongs to the minimap */
-.menu:not(.start) .player-badge { display: none; }
+.menu.hidden .player-badge { display: none; }
 @media (max-width: 600px) {
   .player-badge { top: calc(8px + env(safe-area-inset-top, 0px)); right: calc(8px + env(safe-area-inset-right, 0px)); padding: 4px 10px; gap: 8px; font-size: 0.85rem; max-width: calc(100vw - 16px); }
   .player-badge .player-pfp { width: 24px; height: 24px; }
@@ -824,82 +714,6 @@ body.title-photo .menu.start::after {
   cursor: not-allowed;
 }
 
-/* ---- minimap (top right; on phones below the inventory / map buttons) ---- */
-.minimap {
-  position: fixed;
-  top: 8px;
-  right: 8px;
-  z-index: 2;
-  pointer-events: none;
-  user-select: none;
-}
-/* the view: the painted ground slides inside it (ui/minimap: a CSS transform per frame), the arrow turns */
-.minimap-view {
-  position: relative;
-  width: 128px;
-  height: 128px;
-  /* the painted ground is a few blocks wider than the view (it slides before it is painted again) */
-  overflow: hidden;
-  border: 2px solid #1b1b1b;
-  box-shadow: 0 0 0 2px #8b8b8b;
-  background: rgba(0, 0, 0, 0.35);
-}
-.minimap-layer {
-  position: absolute;
-  left: 0;
-  top: 0;
-  will-change: transform;
-}
-.minimap-layer canvas {
-  position: absolute;
-  left: 0;
-  top: 0;
-  display: block;
-  image-rendering: pixelated;
-}
-.minimap-arrow {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  margin: -6px 0 0 -6px;
-  will-change: transform;
-}
-.minimap-arrow svg {
-  display: block;
-  width: 100%;
-  height: 100%;
-  fill: #fff;
-  stroke: #000;
-  stroke-width: 1;
-  overflow: visible;
-}
-.minimap-n {
-  position: absolute;
-  top: 1px;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font: bold 10px monospace;
-  color: #fff;
-  text-shadow: 1px 1px 0 #000;
-}
-.minimap-coords {
-  margin-top: 4px;
-  text-align: center;
-  font: 12px monospace;
-  color: #fff;
-  text-shadow: 1px 1px 0 #000;
-}
-body.mobile .minimap {
-  top: 70px;
-}
-body.mobile .minimap-view {
-  width: 104px;
-  height: 104px;
-}
-
 /* ---- waypoint labels in the world ---- */
 .wp-labels {
   position: fixed;
@@ -921,135 +735,8 @@ body.mobile .minimap-view {
 }
 
 /* ---- world map screen ---- */
-.worldmap-screen {
-  position: fixed;
-  inset: 16px;
-  z-index: 3;
-  display: flex;
-  gap: 10px;
-  padding: 10px;
-  color: #3f3f3f;
-  background-color: #c6c6c6;
-  border-left: 3px solid #ffffff;
-  border-top: 3px solid #ffffff;
-  border-bottom: 3px solid #555555;
-  border-right: 3px solid #555555;
-  box-shadow: 0 0 0 2px black;
-  user-select: none;
-}
-.wm-map {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  border: 2px solid #373737;
-  background: #1b1b1b;
-}
 /* (laid over the map's box: the canvas's own pixel height never sizes the box. On an upright phone the box
    kept the height of the last opening and pushed Close and the waypoints below a shorter screen) */
-.wm-map canvas {
-  position: absolute;
-  inset: 0;
-  display: block;
-  width: 100%;
-  height: 100%;
-  touch-action: none;
-  cursor: grab;
-}
-.wm-zoom {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.wm-side {
-  width: 260px;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-}
-.wm-add {
-  display: flex;
-  gap: 4px;
-  margin-bottom: 8px;
-}
-.wm-name {
-  flex: 1;
-  min-width: 0;
-  font: 14px monospace;
-  padding: 4px;
-  border: 2px solid #373737;
-}
-.wm-btn {
-  font: 13px monospace;
-  min-width: 28px;
-  padding: 3px 6px;
-  color: #fff;
-  background: #6f6f6f;
-  border: 2px solid #a4a4a4;
-  border-bottom-color: #3b3b3b;
-  border-right-color: #3b3b3b;
-  cursor: pointer;
-}
-.wm-btn:hover {
-  background: #8a8a8a;
-}
-.wm-list {
-  /* grows to fill the panel, but never collapses below its content (phones) */
-  flex: 1 1 auto;
-  min-height: 24px;
-  overflow-y: auto;
-  margin-bottom: 8px;
-}
-.wm-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 2px;
-  font: 13px monospace;
-  border-bottom: 1px solid #a4a4a4;
-}
-.wm-row.off {
-  opacity: 0.5;
-}
-.wm-dot {
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: 2px solid #1b1b1b;
-  cursor: pointer;
-}
-.wm-wp-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.wm-dist {
-  color: #555;
-}
-.wm-empty {
-  font: 13px monospace;
-  color: #555;
-  padding: 6px 2px;
-}
-.worldmap-screen .wm-close {
-  margin: 0;
-  width: 100%;
-}
-@media (max-width: 700px) {
-  .worldmap-screen {
-    flex-direction: column;
-    inset: 8px;
-  }
-  .wm-side {
-    width: auto;
-    max-height: 40%;
-  }
-}
 
 /* ---- large chest (54 slots): smaller slots when the screen is short ---- */
 @media (max-height: 820px) {
@@ -1080,13 +767,16 @@ body.mobile .minimap-view {
   width: max-content;
   max-width: calc(100vw - 24px);
   box-sizing: border-box;
-  padding: 4px 10px;
+  padding: 5px 12px;
+  /* on a dark pill: white text alone was lost over the lobby's pale floor and the sky */
+  border-radius: 10px;
+  background: rgba(16, 20, 28, 0.55);
   font-family: 'Pixelify Sans', Avenir, Helvetica, Arial, sans-serif;
   font-size: 0.95rem;
   line-height: 1.25;
   text-align: center;
   color: #fff;
-  text-shadow: 2px 2px 0 #3f3f3f;
+  text-shadow: 1px 1px 0 #2a2a2a;
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.3s;
@@ -1115,19 +805,6 @@ body.mobile.portrait .toast {
 body.mobile:not(.portrait) .toast {
   top: max(28%, calc(124px + var(--safe-t, 0px)));
 }
-/* on the title: at the top on a dark pill (where the hotbar's messages go it covered the mode cards); on a
-   tall screen under the name badge (top right) */
-body > .menu.start ~ .toast {
-  top: calc(12px + var(--safe-t, 0px));
-  bottom: auto;
-  max-width: min(80vw, 520px);
-  padding: 6px 14px;
-  border-radius: 10px;
-  background: rgba(16, 20, 28, 0.75);
-  font-size: 0.95rem;
-  text-shadow: 1px 1px 0 #2a2a2a;
-}
-body.portrait > .menu.start ~ .toast { top: calc(62px + var(--safe-t, 0px)); }
 
 /* ---- a multiplayer world busy on another server ---- */
 .busy-panel {
@@ -1475,7 +1152,7 @@ body.portrait .touch-ui {
    matters: a plain body:has(...) searched the whole page, ~1500 elements, each time any element came or
    went or changed its classes - with every block mined in One Block, 9-14 ms of a slow phone's frame) */
 .touch-ui.hidden,
-body:has(> .worldmap-screen:not(.hidden), > .worlds-screen:not(.hidden), > .menu:not(.hidden)) .touch-ui {
+body:has(> .worlds-screen:not(.hidden), > .menu:not(.hidden)) .touch-ui {
   display: none;
 }
 /* an inventory / chest / machine screen is open: only a close button (the inventory button). The UI
@@ -1485,7 +1162,6 @@ body:has(> .worldmap-screen:not(.hidden), > .worlds-screen:not(.hidden), > .menu
   z-index: 6;
 }
 .touch-ui.inv-open > :not(.tc-top),
-.touch-ui.inv-open #tc-map,
 .touch-ui.inv-open #tc-pause,
 .touch-ui.inv-open #tc-inv .ic-bag,
 #tc-inv .ic-close {
@@ -1497,11 +1173,10 @@ body:has(> .worldmap-screen:not(.hidden), > .worlds-screen:not(.hidden), > .menu
 .touch-ui.inv-open #tc-inv {
   background: rgba(160, 40, 40, 0.75);
 }
-/* ...and only it: Swap hands and Chat wait for the game (the inventory has an Off hand slot). It goes to the
+/* ...and only it: Chat waits for the game. It goes to the
    top right corner, over the map's place: the HUD's places for the buttons (the portrait two-column stack,
    beside the map sideways) lay over chest slots, the creative tabs and the recipe book's own x. The open
    screen keeps clear of it (ui/layout.ts). (#touch-ui: above every layout's .tc-top rule) */
-.touch-ui.inv-open #tc-swap,
 .touch-ui.inv-open #tc-chat {
   display: none;
 }
@@ -1639,27 +1314,6 @@ body:has(> .worldmap-screen:not(.hidden), > .worlds-screen:not(.hidden), > .menu
 body.creative .tc-fly {
   display: grid;
 }
-/* creative: the sun / moon (top), a tap brings the night (the lights shine) or the morning */
-.tc-sky,
-.tc-sky .ic-sun,
-.tc-sky.night .ic-moon,
-.touch-ui.inv-open #tc-sky {
-  display: none;
-}
-body.creative .tc-sky {
-  display: grid;
-}
-.tc-sky.night .ic-sun {
-  display: block;
-}
-.tc-sky .ic-moon {
-  color: #ffe9a8;
-}
-.tc-sky.night {
-  background: rgba(30, 40, 92, 0.55);
-  border-color: rgba(255, 226, 150, 0.7);
-  color: #ffd76a;
-}
 .tc-fly svg {
   width: calc(22px * var(--tc));
   height: calc(22px * var(--tc));
@@ -1682,10 +1336,6 @@ body.creative .tc-sky {
   height: var(--small);
   border-radius: 12px;
 }
-body.mobile .minimap {
-  top: calc(20px + var(--safe-t) + 46px * var(--tc));
-  right: calc(10px + var(--safe-r));
-}
 
 /* screens shrink to fit small screens (--fit, ui/layout.ts); on touch they keep clear of the close button (--fit-down) */
 .inv-screen {
@@ -1696,9 +1346,8 @@ body.mobile .minimap {
   height: calc(56px * var(--fit, 1));
 }
 
-/* in game the Guide button is hidden: Settings takes the whole row, lined up with the others */
-/* the pause menu's row holds Options alone: as wide as Resume and Exit above and below it */
-.menu:not(.start) .menu-row { width: min(300px, 80vw); }
+/* the pause menu's Options row: as wide as Resume above it */
+.menu .menu-row.options-row { width: min(360px, 88vw); }
 .menu-row > .button:only-child { width: 100%; }
 /* the crosshair never catches a tap or click meant for the world */
 .cross-hair {
@@ -1716,13 +1365,6 @@ body.mobile .minimap {
   z-index: 60;
 }
 
-/* small laptop windows: a smaller minimap */
-@media (max-width: 560px), (max-height: 480px) {
-  body:not(.mobile) .minimap-view {
-    width: 100px;
-    height: 100px;
-  }
-}
 /* landscape: the thumbstick's touch zone stays beside the hotbar (it took taps meant for the first slots) */
 body.mobile:not(.portrait) .tc-zone {
   width: min(46vw, calc((100vw - 558px * var(--k)) / 2 - 4px));
@@ -1786,6 +1428,53 @@ body.mobile:not(.portrait) .tc-zone {
 }
 @media (prefers-reduced-motion: reduce) {
   .bag .item.selected { animation: none; }
+}
+/* mouse and keys: each slot's key (1-9) in its top left corner, and the bag box (its key, E) to the right
+   of the bar (ui/hotbar). Touch has its own bag button: neither shows there */
+.bag .key {
+  position: absolute;
+  left: calc(4px * var(--k));
+  top: calc(3px * var(--k));
+  z-index: 1;
+  color: #fff;
+  /* a plain bold face, as printed on a keyboard: in the small pixel font 2, 5 and E read as S, S and a curl */
+  font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-weight: 700;
+  font-size: calc(13px * var(--k));
+  line-height: 1;
+  text-shadow: 1px 1px 0 #000, 0 0 2px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+}
+.bag .pack {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 10px * var(--k));
+  width: var(--slot);
+  height: var(--slot);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f4f4f4;
+  cursor: pointer;
+  background: rgba(12, 12, 12, 0.48);
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6), 0 0 0 3px rgba(205, 205, 205, 0.55), 0 calc(4px * var(--k)) calc(12px * var(--k)) rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(165, 165, 165, 0.95);
+}
+.bag .pack svg {
+  width: calc(32px * var(--k));
+  height: calc(32px * var(--k));
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+.bag .pack:hover {
+  background: rgba(40, 40, 40, 0.6);
+}
+body.mobile .bag .key,
+body.mobile .bag .pack {
+  display: none;
 }
 .hud {
   bottom: calc(82px * var(--k) + var(--hotbar-gap) + var(--safe-b));
@@ -2157,8 +1846,6 @@ body:has(> .chat.hidden) #tc-chat {
 .options *,
 .rb-list,
 .rb-list *,
-.wm-list,
-.wm-list *,
 .chat-log,
 .chat-log * {
   touch-action: pan-y;
@@ -2169,69 +1856,12 @@ body:has(> .chat.hidden) #tc-chat {
   touch-action: none;
 }
 /* the pause menu: buttons from a quarter down (higher on short screens), scrolls when they do not fit */
-.menu:not(.start) {
+.menu {
   box-sizing: border-box;
   height: 100%;
   padding: max(12px, min(25vh, 50vh - 140px)) 0 calc(16px + var(--safe-b));
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-/* no minimap over a menu (the pause menu, the title, Options) */
-body:has(> .menu:not(.hidden), > .options:not(.hidden)) .minimap {
-  display: none;
-}
-/* phones in landscape: the minimap in the top right corner (smaller, clear of the Use / Attack buttons
-   below), and the chat / map / inventory / menu buttons in a row to its left. Without a minimap (turned
-   off, the Cinderlands, the Drift) the buttons take the corner again. */
-body.mobile:not(.portrait) .minimap {
-  top: calc(10px + var(--safe-t));
-  right: calc(12px + var(--safe-r));
-}
-body.mobile:not(.portrait) .minimap-view {
-  width: 88px;
-  height: 88px;
-}
-body.mobile:not(.portrait):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) .tc-top {
-  /* the map (88 px + its 2 px border and 2 px frame each side) and a gap */
-  right: calc(12px + var(--safe-r) + 96px + 10px);
-}
-
-/* ---- the title on a phone in landscape (a short screen): everything fits without scrolling ---- */
-@media (max-height: 500px) and (orientation: landscape) {
-  .menu.start {
-    box-sizing: border-box;
-    height: 100%;
-    padding: calc(10px + var(--safe-t)) 0 calc(28px + var(--safe-b));
-    justify-content: center;
-    /* too tall anyway: from the top and scroll (never cut off above) */
-    justify-content: safe center;
-    overflow-y: auto;
-  }
-  .menu.start .title-logo { margin: 0 0 12px; }
-  .menu.start .logo {
-    font-size: clamp(30px, 11vh, 54px);
-    text-shadow: 0 2px 0 #2c2c2c, 0 4px 0 #222, 0 6px 0 #161616, 0 10px 14px rgba(0, 0, 0, 0.45);
-  }
-  .menu.start .tagline { margin-top: 6px; padding: 3px 12px; font-size: 12px; }
-  .menu.start .button { padding: 5px 6px; margin-bottom: 7px; font-size: 1rem; }
-  .menu.start #quick-join { padding: 9px 10px 7px; font-size: 1.4rem; }
-  .menu.start .menu-row .button { margin-bottom: 0; }
-  .menu-foot { bottom: calc(6px + var(--safe-b)); font-size: 11px; }
-  /* the name badge: smaller, in the corner, clear of the logo */
-  .player-badge {
-    top: calc(8px + var(--safe-t));
-    right: calc(8px + var(--safe-r));
-    max-width: min(220px, 32vw);
-    padding: 4px 10px;
-    gap: 8px;
-    font-size: 0.8rem;
-  }
-  .player-badge .player-pfp { width: 24px; height: 24px; }
-}
-/* tiny landscape screens: no footer line under the buttons */
-@media (max-height: 290px) and (orientation: landscape) {
-  .menu-foot { display: none; }
-  .menu.start { padding-bottom: calc(8px + var(--safe-b)); }
 }
 
 /* ---- Creative (game mode) ---- */
@@ -2381,43 +2011,10 @@ body.inv-creative .bag { visibility: hidden; }
 
 /* One Block (body.oneblock, ui/index.ts): no minimap and no map button; the effects go top left (under
    the FPS counter when it shows) */
-body.oneblock .minimap,
-body.oneblock #tc-map { display: none; }
 body.oneblock .effects-list { top: calc(64px + var(--safe-t)); right: auto; left: calc(8px + var(--safe-l)); }
 body.oneblock:has(> .fps:not(.hidden)) .effects-list { top: calc(100px + var(--safe-t)); }
 
 body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) + 176px + 10px); }
-
-/* short screens (a phone on its side): one line each, the icon and the name (the card is the button; New! / Soon on its corner) */
-/* Survival and Creative have no Quick Join button: Multiplayer and Single Player only */
-.menu.start:not(.oneblock-mode) #quick-join { display: none; }
-/* the title's two play buttons: Multiplayer green and a little bigger, Single Player blue */
-.menu.start #multiplayer,
-.menu.start #multiplayer:hover {
-  width: min(336px, 84vw);
-  padding: 12px 10px;
-  font-size: 1.45rem;
-  background:
-    repeating-conic-gradient(rgba(255, 255, 255, 0.05) 0 25%, transparent 0 50%) 0 0 / 6px 6px,
-    linear-gradient(#5fc23f, #3e8f2a);
-  border-color: #9be87c #24581a #24581a #9be87c;
-  box-shadow: 0 0 0 2px #111, 0 4px 0 2px rgba(0, 0, 0, 0.35), 0 0 18px rgba(140, 255, 120, 0.3);
-  text-shadow: 2px 2px 0 #1d4a14;
-}
-.menu.start #play,
-.menu.start #play:hover {
-  background:
-    repeating-conic-gradient(rgba(255, 255, 255, 0.05) 0 25%, transparent 0 50%) 0 0 / 6px 6px,
-    linear-gradient(#3fa9d6, #2a6f9b);
-  border-color: #9fdcff #1b4766 #1b4766 #9fdcff;
-  box-shadow: 0 0 0 2px #111, 0 4px 0 2px rgba(0, 0, 0, 0.35), 0 0 18px rgba(120, 200, 255, 0.3);
-  text-shadow: 2px 2px 0 #143a55;
-}
-.menu.start #multiplayer:hover,
-.menu.start #play:hover { filter: brightness(1.12); }
-@media (max-height: 520px) {
-  .menu.start #multiplayer { padding: 7px 6px; font-size: 1.15rem; }
-}
 
 /* Multiplayer on a phone held sideways: slimmer buttons and lines, so the list shows whole worlds (at 740 x 360
    it had room for less than one row) */
@@ -2447,7 +2044,7 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
 
 /* touch: the joystick and buttons keep the corners; the tracker sits under the top edge still */
 
-/* ---- the world-entering screen (ui/enterScreen.ts): the boot screen's evening sky over the land being made */
+/* ---- the world-entering screen (ui/enterScreen.ts): the boot screen's sunset sky and its fort (.fort: index.html) */
 .enter-screen {
   position: fixed;
   inset: 0;
@@ -2462,13 +2059,17 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
   user-select: none;
   -webkit-user-select: none;
   overflow: hidden;
-  background: radial-gradient(ellipse at 50% 120%, #f0a15a 0%, #b45a6e 22%, #3b3a78 48%, #141c3a 75%, #0b1022 100%);
+  background: linear-gradient(#1d3266 0%, #3f5ba0 34%, #b8708a 66%, #f0a465 86%, #ffd08a 100%);
   transition: opacity 0.35s ease;
+  --p: 4%;
 }
+/* the connect screen: the fort stands built */
+.connect-screen { --p: 100%; }
+.connect-screen .fort .drop { display: none; }
 .enter-screen.gone { opacity: 0; pointer-events: none; }
 .enter-screen .es-stars {
   position: absolute;
-  inset: 0;
+  inset: 0 0 45% 0;
   background-image:
     radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent), radial-gradient(1px 1px at 72% 12%, #fff 50%, transparent),
     radial-gradient(2px 2px at 34% 30%, #fff8 50%, transparent), radial-gradient(1px 1px at 86% 34%, #fff 50%, transparent),
@@ -2487,21 +2088,6 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
   clip-path: polygon(0 60%, 8% 60%, 8% 45%, 18% 45%, 18% 55%, 30% 55%, 30% 35%, 40% 35%, 40% 50%, 55% 50%, 55% 40%, 66% 40%, 66% 58%, 78% 58%, 78% 42%, 90% 42%, 90% 52%, 100% 52%, 100% 100%, 0 100%);
   opacity: 0.9;
 }
-.enter-screen .es-scene { perspective: 600px; height: 110px; display: flex; align-items: center; z-index: 1; }
-.enter-screen .es-cube { width: 64px; height: 64px; position: relative; transform-style: preserve-3d; animation: es-spin 6s linear infinite; }
-.enter-screen .es-cube i { position: absolute; inset: 0; image-rendering: pixelated; box-shadow: inset 0 0 0 2px #0002; }
-.enter-screen .es-cube .t {
-  transform: rotateX(90deg) translateZ(32px);
-  background: conic-gradient(from 90deg at 25% 25%, #6fbf3f 25%, #5aa833 0 50%, #7ccc48 0 75%, #63b23a 0) 0 0 / 16px 16px;
-}
-.enter-screen .es-cube .s {
-  background: linear-gradient(#5fae38 0 12px, #4a8a2c 12px 18px, #0000 18px),
-    conic-gradient(from 90deg at 25% 25%, #8a5a36 25%, #7a4e2e 0 50%, #95633c 0 75%, #6e4528 0) 0 0 / 16px 16px;
-}
-.enter-screen .es-cube .f { transform: translateZ(32px); }
-.enter-screen .es-cube .b { transform: rotateY(180deg) translateZ(32px); }
-.enter-screen .es-cube .l { transform: rotateY(-90deg) translateZ(32px); filter: brightness(0.8); }
-.enter-screen .es-cube .r { transform: rotateY(90deg) translateZ(32px); filter: brightness(0.9); }
 .enter-screen .es-title {
   z-index: 1;
   max-width: 88vw;
@@ -2510,20 +2096,20 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
   white-space: nowrap;
   font-size: clamp(24px, 5vw, 42px);
   letter-spacing: 2px;
-  color: #ececec;
-  text-shadow: 3px 3px 0 #3c3c3c, 5px 5px 0 #1e1e1e, 0 0 22px #8ab4ff55;
+  color: #ffe08a;
+  text-shadow: 3px 3px 0 #8a4f16, 5px 5px 0 #3d230b, 0 0 22px #ffb85a55;
 }
 .enter-screen .es-bar {
   z-index: 1;
   width: min(400px, 80vw);
   height: 14px;
-  background: #1a1a1a;
+  background: #2a1a0e;
   border: 2px solid #000;
-  box-shadow: 0 0 0 2px #6b6b6b;
+  box-shadow: 0 0 0 2px #8a5a36;
   position: relative;
   overflow: hidden;
 }
-.enter-screen .es-bar > div { height: 100%; width: 0; background: linear-gradient(#8be06b, #4fa83a 60%, #3d8a2c); transition: width 0.25s ease; }
+.enter-screen .es-bar > div { height: 100%; width: 0; background: linear-gradient(#ffe08a, #f2b544 60%, #c98a22); transition: width 0.25s ease; }
 .enter-screen .es-bar::after {
   content: '';
   position: absolute;
@@ -2539,7 +2125,7 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
   justify-content: space-between;
   gap: 12px;
   font-size: 15px;
-  color: #d8d8e8;
+  color: #fff3dc;
   text-shadow: 1px 1px 0 #000;
 }
 .enter-screen .es-tip {
@@ -2552,57 +2138,41 @@ body.mobile.oneblock:not(.portrait) .tc-top { right: calc(12px + var(--safe-r) +
   color: #cfd6c8;
   text-shadow: 1px 1px 0 #000;
 }
-@keyframes es-spin { from { transform: rotateX(-24deg) rotateY(0deg); } to { transform: rotateX(-24deg) rotateY(360deg); } }
 @keyframes es-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
 @keyframes es-twinkle { from { opacity: 0.55; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .enter-screen .es-cube, .enter-screen .es-bar::after, .enter-screen .es-stars { animation: none; }
+  .enter-screen .es-bar::after, .enter-screen .es-stars { animation: none; }
 }
 /* a phone held sideways: little room up and down */
 @media (max-height: 430px) {
   .enter-screen { gap: 10px; }
-  .enter-screen .es-scene { height: 70px; transform: scale(0.7); }
+  .enter-screen .fort { transform: scale(0.62); margin: -14px 0 -22px; }
   .enter-screen .es-info { margin-top: -4px; font-size: 13px; }
   .enter-screen .es-tip { bottom: calc(2.5vh + env(safe-area-inset-bottom, 0px)); font-size: 12px; }
 }
 
 /* the platform's logo and tools (Boxity, top left of the game, about 52 px tall) cover the left of a portrait
-   phone's top buttons: that whole top right group (buttons, minimap, One Block panel, toasts) sits 46 px lower */
+   phone's top buttons: that whole top right group (buttons, toasts) sits 46 px lower */
 body.mobile.portrait .tc-top { top: calc(56px + var(--safe-t)); }
-
-/* with the minimap (Survival, Creative): the map stays at the very top right (clear of the logo, which is
-   on the left) and the buttons sit under it, two to a row, in the same right column (the map and its
-   coordinates end 126 px below its top). What hangs under the buttons (effects, toasts) moves down with them. */
-body.mobile.portrait:not(.oneblock):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) {
-  --stack-end: calc(144px + var(--safe-t) + 3 * 54px * var(--tc));
-}
-body.mobile.portrait:not(.oneblock):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) .minimap { top: calc(10px + var(--safe-t)); }
-body.mobile.portrait:not(.oneblock):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) .tc-top {
-  top: calc(144px + var(--safe-t));
-  display: grid;
-  grid-template-columns: repeat(2, var(--small));
-  justify-content: end;
-}
-/* an odd one out (five buttons in multiplayer) sits in the right column, under the others */
-body.mobile.portrait:not(.oneblock):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) .tc-top > :last-child:nth-child(odd) { grid-column: 2; }
-body.mobile.portrait:not(.oneblock):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) .effects-list { top: calc(var(--stack-end) + 6px); }
-body.mobile.portrait:not(.oneblock):not(.realm-cinder):not(.realm-drift):has(> .minimap:not(.hidden)) .toast { top: max(28%, calc(var(--stack-end) + 6px)); }
 
 body.mobile.portrait .toast { top: max(28%, calc(206px + var(--safe-t, 0px) + 46px * var(--tc, 1))); }
 
-/* ---- Plot Build: the game's one mode (2026-12-16) ---- */
-/* the title is one Play button (Quick Join, straight into a room's lobby): the other modes and their
-   screens are not offered any more */
-body.plot-game .menu.start #multiplayer,
-body.plot-game .menu.start #play,
-body.plot-game #feature { display: none; }
-body.plot-game .menu.start:not(.oneblock-mode) #quick-join { display: flex; }
-/* the My Plot button (ui/plot): top left, clear of the minimap and the touch buttons (top right) */
-.plot-home {
+/* ---- Build Ground: the game's one mode (2026-12-16) ---- */
+/* the bar at the top middle in play (ui/ground): Build Ground / Lobby, and Invite in a private room.
+   Nothing of the game's at the top left (the user, 2026-12-16: Boxity's own menu is there); clear of the
+   touch buttons (top right; below the bar on a phone held upright) */
+.ground-bar {
   position: fixed;
   top: calc(10px + env(safe-area-inset-top, 0px));
-  left: calc(10px + env(safe-area-inset-left, 0px));
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 2;
+  display: flex;
+  gap: 8px;
+  pointer-events: none;
+}
+.ground-bar.hidden { display: none; }
+.ground-btn {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2620,14 +2190,124 @@ body.plot-game .menu.start:not(.oneblock-mode) #quick-join { display: flex; }
   touch-action: manipulation;
   user-select: none;
 }
-.plot-home:active { transform: translateY(1px); }
-.plot-home.hidden { display: none; }
-.plot-home b { color: #fff6a8; }
-/* a little house */
-.plot-home-icon {
+.ground-btn:active { transform: translateY(1px); }
+.ground-btn.hidden { display: none; }
+/* the local lobby: joining a room (a dot that pulses), in place of the buttons */
+.ground-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 4px;
+  font-family: 'Pixelify Sans', Avenir, Helvetica, Arial, sans-serif;
+  font-size: 0.9rem;
+  color: #fff;
+  text-shadow: 1px 1px 0 #222;
+  background: rgba(20, 20, 20, 0.62);
+  box-shadow: 0 0 0 2px #111;
+  white-space: nowrap;
+}
+.ground-status::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: #ffd84a;
+  animation: ground-status-pulse 1s steps(2, jump-none) infinite alternate;
+}
+@keyframes ground-status-pulse { to { opacity: 0.25; } }
+.ground-status.hidden { display: none; }
+body.mobile .ground-status { font-size: 0.8rem; padding: 4px 8px 3px; }
+/* on the ground: the way back, in the lobby's stone */
+.ground-btn.to-lobby {
+  background: linear-gradient(#9a9a9a, #6b6b6b);
+  border-color: #cfcfcf #3d3d3d #3d3d3d #cfcfcf;
+  text-shadow: 1px 1px 0 #333;
+}
+/* a little house (the lobby) */
+.ground-lobby-icon {
   width: 14px;
   height: 12px;
   background: #fff;
   clip-path: polygon(50% 0, 100% 45%, 86% 45%, 86% 100%, 14% 100%, 14% 45%, 0 45%);
 }
-body.mobile .plot-home { font-size: 0.8rem; padding: 4px 8px 3px; }
+/* three bricks (the ground: build) */
+.ground-build-icon {
+  width: 14px;
+  height: 12px;
+  background:
+    linear-gradient(#fff, #fff) 0 7px / 6px 5px no-repeat,
+    linear-gradient(#fff, #fff) 8px 7px / 6px 5px no-repeat,
+    linear-gradient(#fff, #fff) 4px 0 / 6px 5px no-repeat;
+}
+body.mobile .ground-btn { font-size: 0.8rem; padding: 4px 8px 3px; }
+.ground-invite {
+  background: linear-gradient(#4b93dc, #2d64aa);
+  border-color: #92c5f7 #1b3f6e #1b3f6e #92c5f7;
+  text-shadow: 1px 1px 0 #16365c;
+}
+/* a person with a plus */
+.ground-invite-icon {
+  width: 14px;
+  height: 12px;
+  background:
+    radial-gradient(circle at 5px 3.5px, #fff 3px, transparent 3.5px),
+    radial-gradient(ellipse at 5px 13px, #fff 5px, transparent 5.5px),
+    linear-gradient(#fff, #fff) 10px 5px / 4px 1.5px no-repeat,
+    linear-gradient(#fff, #fff) 11.25px 3.75px / 1.5px 4px no-repeat;
+}
+
+/* Build Ground with friends (ui/friends): the With Friends and Invite panels, in the busy panel's box */
+.friends-box { display: flex; flex-direction: column; gap: 10px; }
+.friends-box .busy-title { margin-bottom: 0; }
+.friends-box .button { width: 100%; margin: 0; box-sizing: border-box; }
+.friends-note { font-size: 0.85rem; color: #b0b0b0; }
+.friends-or { margin-top: 6px; font-size: 0.85rem; color: #d0d0d0; }
+.friends-join { display: flex; gap: 8px; margin: 0; }
+.friends-join input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 1.1rem;
+  letter-spacing: 2px;
+  text-align: center;
+  text-transform: uppercase;
+  color: #fff;
+  background: #000;
+  border: 2px solid #a0a0a0;
+  border-radius: 0;
+  outline: none;
+}
+.friends-join input:focus { border-color: #fff; }
+.friends-join input::placeholder { letter-spacing: 0; text-transform: none; color: #777; }
+.friends-box .friends-join .button { width: auto; flex: 0 0 auto; padding-inline: 18px; }
+.friends-error { min-height: 1.1em; font-size: 0.85rem; color: #ff9c9c; }
+.friends-error.ok { color: #a8f08c; }
+.friends-code {
+  padding: 4px 0;
+  font-size: 2rem;
+  letter-spacing: 4px;
+  color: #fff6a8;
+  text-shadow: 2px 2px 0 #3a3000;
+  user-select: all;
+  -webkit-user-select: all;
+}
+.friends-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* Invite: the Boxity friends list (ui/friends InvitePanel) */
+.friends-box { max-height: calc(100% - 24px); overflow-y: auto; }
+.friends-list { display: flex; flex-direction: column; gap: 6px; max-height: min(34vh, 280px); overflow-y: auto; text-align: left; }
+.friends-list,
+.friends-list * { touch-action: pan-y; }
+.friend-row { display: flex; align-items: center; gap: 10px; padding: 6px 8px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); }
+.friend-pfp { position: relative; flex: 0 0 32px; height: 32px; overflow: hidden; display: grid; place-items: center; font-size: 1rem; color: #fff; background: #4b6cb7; border-radius: 50%; }
+.friend-pfp img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.friend-who { flex: 1; min-width: 0; }
+.friend-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend-status { font-size: 0.75rem; color: #9a9a9a; }
+.friend-status::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 50%; background: #777; vertical-align: 1px; }
+.friend-here .friend-status, .friend-on .friend-status { color: #a8f08c; }
+.friend-here .friend-status::before, .friend-on .friend-status::before { background: #5fd23f; }
+.friend-busy .friend-status { color: #f0d68c; }
+.friend-busy .friend-status::before, .friend-away .friend-status::before { background: #e0b53a; }
+.friends-box .button.friend-invite { width: auto; flex: 0 0 auto; padding: 4px 14px; font-size: 0.95rem; }
+.friends-box .button.friend-invite:disabled { filter: saturate(0.4) brightness(0.8); cursor: default; }
+.friends-row .button:only-child { grid-column: 1 / -1; }

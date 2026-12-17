@@ -1,6 +1,6 @@
-# MineBuild
+# Build A Fort
 
-MineBuild is an original voxel survival game (Boxity game id: `minebuild`; repository: `minecraft-threejs`) built with Three.js + TypeScript, with multiplayer via [Colyseus](https://colyseus.io).
+Build A Fort (formerly MineBuild) is an original voxel building game (Boxity game id: `build-a-fort`; repository: `build-voxel`) built with Three.js + TypeScript, with multiplayer via [Colyseus](https://colyseus.io).
 
 ```
 client/   front end (Vite + Three.js + @colyseus/sdk)
@@ -37,8 +37,9 @@ id the client connects to `ws://<page host>:2567` (the local server above).
   spaghetti and cheese caves, lava below y 5, coal / iron / gold / diamond ores at Java-like
   depths (plus the extra copper and ruby ores, see below), oak, birch and spruce trees and
   cacti that cross chunk borders.
-- 20-minute day / night cycle with sun, moon, stars and clouds (`server/src/sim/time.ts`): sunrise
-  0:45, a 16-minute day, sunset 0:45, a 2:30 night. Everything eases in and out: daylight, the
+- 20-minute day / night cycle with sun, moon, stars and clouds (`server/src/sim/time.ts`): 10 minutes
+  of day and 10 of night (each with its 45 s sunrise / sunset), always automatic: there is no day / night
+  button or key (the user, 2026-12-16). Everything eases in and out: daylight, the
   twilight glow (from half a minute before each sunrise / sunset to half a minute after), the sun's
   speed round the horizon (slower by day, eased over up to 90 s each side), the sun and moon sinking
   into the haze, and the birdsong and crickets fading into each other. The moon and stars keep one
@@ -279,6 +280,11 @@ All original or everyday names, every texture painted in code.
   grow upwards. Bone meal pushes plants on, may grow a sapling at once, and makes grass and
   flowers spring up on grass. Landing on farmland from a jump tramples it back into dirt (the
   crop pops off; the server checks the player is there).
+- **Dirt in the sun greens** (2026-12-17, `greenLater` / `greenUp` in `server/src/sim/session.ts`): dirt
+  put down, or uncovered by taking away what was on it, turns to grass 6 - 16 s later by day if nothing
+  solid is above it (a flower or a torch on it lets the light through; under water or glass it stays
+  dirt). By night it takes about a minute (moonlight). Only changed blocks are watched (at most 4096 at
+  once), so it costs nothing where nobody builds. The older slow spread from grass beside it still runs.
 - Existing worlds keep their terrain: new features use their own random streams and old ore veins,
   trees and heights are unchanged (checked against chunks saved before the change).
 
@@ -1386,7 +1392,7 @@ All art and sound is original and made in code when the game starts. The game sh
 sound or music files (the font is the only downloaded asset).
 
 - **Block textures:** 16 x 16 pixel art painted per texture (`client/src/voxel/textures.ts`;
-  ores, storage blocks, chests and beds in `atlas.ts`) into one 256 x 256 atlas. Grass,
+  ores, storage blocks, chests and white wool in `atlasPaint.ts`) into one 512 x 512 atlas. Grass,
   leaves and short grass are grey and tinted per biome, as before.
 - **Item icons:** shapes with pixel-art shading (`client/src/items/icons.ts`). Block items are
   rendered from the atlas.
@@ -1409,6 +1415,10 @@ sound or music files (the font is the only downloaded asset).
   meanwhile): 88 sounds, 3.2 MB, 1 - 2 ms each. Each play is its own short-lived source (at most
   8 block sounds at once; none while the audio is suspended). Footsteps are made the same way, as
   one soft contact (see Sound and feel).
+- **Funny sounds** (2026-12-17, `client/src/audio/effects.ts`, made in the synth worker with the other
+  effects): a cartoon spring on each jump (`boing`, soft: heard often), a slide whistle up when flight
+  starts and down when it ends (`whee`, `whoop`), a bonk on landing from more than 4 blocks (`bonk`),
+  and a bubbly double bloop when someone comes into the room (`bloop`).
 - **Music:** generative ambient (`client/src/audio/music.ts`): pad chords, a soft bass and a
   sparse plucked melody in a random key, through a small comb reverb. Pieces of 1.5 - 2.5
   minutes alternate with quiet gaps. Notes are scheduled by a 300 ms timer (never per frame),
@@ -1843,6 +1853,55 @@ the page was ready (DOMContentLoaded) in about 6 s instead of 28 s. What does it
   `mb:playable`, `mb:shown`. Measured (desktop, a new Survival world): tap to `mb:shown` 0.7 to
   1.2 s; One Block 0.74 s; playing a saved world again 0.32 s; a long jump 0.54 s; a phone with a
   4x slower CPU 2.1 s.
+- **Fourth pass: Build a Fort straight into a room** (2026-12-16). There is no title page, so the way
+  in is the load. On a phone with a 4x slower CPU on slow 4G (production build, live servers, cold
+  cache), page start to standing in the lobby (`mb:playable`) went from 8.3 to 9.6 s down to 6.5 to
+  7.7 s:
+  - **The join starts with the page** (`warmJoin` in `client/src/network/index.ts`, called at `mb:main`):
+    Quick Play's pick (`quickPlaySoon`), the Colyseus chunk, the guest key and, once the SDK is in, the
+    matchmaker's endpoint are asked for side by side. They used to come one after another once the
+    boot was over (about 3 s). `client/index.html` opens the connections to the API and matchmaker
+    servers while the code downloads (`preconnect`, the matchmaker twice: the SDK asks it without
+    cookies, Colyseus with them).
+  - **`hello` goes with the join's acknowledgement** (`Network.attach`): the server's `welcome` comes
+    right after the first state, one round trip sooner (about 0.25 s).
+  - **The block textures are painted by the terrain worker** on a first launch
+    (`client/src/voxel/atlasPaint.ts`: the painters on a plain pixel buffer, no canvas). They were over a
+    second of the page's time on that phone and, still unfinished when the room was in, a 0.4 s task
+    while entering. A returning player's come from the cache as before; an icon, the held block and
+    particles paint only their own tile. Checked: the worker's pixels and the page's are the same.
+  - **Shaders compile in small tasks** from the first frame (`warmShadersSoon` in `client/src/main.ts`),
+    not in one 1.1 s task in the middle of the join: up to 40 ms of programs a task under the entering
+    screen, one program a task in play; entering a room later finishes the rest.
+  - **The lobby's boards** paint one picture per task, each title sized with one text measure.
+  - What is left is mostly the platform's servers: the SDK script (about 2.3 s to arrive), the
+    endpoint (0.6 to 1.5 s), the matchmaker (about 1.1 s) and the relay's socket (about 0.8 s).
+- **Fifth pass: walk in the lobby while the room is joined** (2026-12-16). The Build Ground lobby is the
+  same land in every room, so the page makes it itself as it starts (`openLocalLobby` in
+  `client/src/ui/index.ts`) and the player walks in it while the join above runs. On the same phone and
+  4G, page start to walking (`mb:shown`) is 4.2 to 4.6 s; the room comes 2 to 3 s later.
+  - Until the room is in (`world.local`): nothing is built, broken or used (`mayEdit`), the ground past
+    the gate is a wall (`setLayoutWall(true, true)`), the sky is at midday, and the bar at the top says
+    how the join goes. A failed join is tried again while the player walks (5, 10, 20, 30 s); a room
+    gone or a wrong code shows the connect screen.
+  - The room then takes the local lobby's place where the player stands, with no loading screen
+    (`joinWorld`): the land stays, each chunk asks the server for its edits (`VoxelTerrain.goRemote`), a
+    chunk with many is made again in place in the worker (`remake`, its old mesh shown until the new one
+    is in), a few blocks go in as live edits, and the sky sweeps to the room's hour. A room that is not a
+    Build Ground (an older server) is entered the old way.
+  - Every Build Ground room has the same grass and leaf colours and rain (`GROUND_LOOK_SEED` in
+    `server/src/sim/ground.ts`), so the local lobby looks the same as the room's.
+  - The entering screen waits for the shaders (`enterScreen.waitFor`), so the first steps do not stutter.
+    Build Ground builds no creature models (no creatures ever come there).
+  - Tests: `client/scripts/perftest.mjs` waits for the room itself, not the local lobby.
+  - (2026-12-17) Every way in walks the local lobby, not only the start: a room change, the connect
+    screen's Try Again, and a dropped connection (back in the local lobby, the bar counting down to each
+    try: "Connection lost: trying again in N s"). The land no longer stands frozen behind a screen. Only
+    being sent away (idle too long, the same account in another tab) shows the connect screen. Your own
+    room (`playMine`) opens from the local lobby too: before, it was refused there, so a player whose last
+    room was their own got "Could not join a room" at the start.
+  - The hotbar holds the starter building blocks from the first moment (`STARTER_HOTBAR`). The server
+    gives them to any player whose hotbar is empty, not only one with an empty bag.
 
 ## Every device: compatibility and smoothness
 
@@ -1879,18 +1938,21 @@ npm run build   # client -> client/dist, server -> server/build
 npm start       # runs server/build/index.js
 ```
 
-The game ships to Boxity Legion (game id `minebuild`) from GitHub Actions
+The game ships to Boxity Legion (game id `build-a-fort`) from GitHub Actions
 (`.github/workflows/deploy.yml`): `main` deploys the `prod` channel, `dev` the `dev` channel,
 each push to the live platform and (once `LEGION_DEPLOY_TOKEN_STAGE` exists) to stage.
 
 1. **Server image.** `server/Dockerfile` builds the game server (node 24 alpine, runs as
    the non-root `node` user, node is PID 1 so SIGTERM reaches it). The workflow pushes it to
-   `ghcr.io/<owner>/minebuild-server:<channel>-<sha>`; make that package public once after
+   `ghcr.io/<owner>/build-a-fort-server:<channel>-<sha>`; make that package public once after
    the first push so Legion can pull it.
-2. **Deploy call.** A JSON `POST /v1/apps/minebuild/deploy` with the channel, image,
-   version (the commit) and `seatCap` 25 (one world's `MAX_ONLINE`).
+2. **Deploy call.** A JSON `POST /v1/apps/build-a-fort/deploy` with the channel, image,
+   version (the commit) and `seatCap` 8 (a room's `ROOM_SEATS`: the matchmaker fills a pod
+   to 8 players, then starts the next pod, and scales back to zero when everyone leaves).
 3. **Frontend.** `client/dist` is zipped (without source maps) and uploaded for the same
-   version.
+   version. It is served at `https://build-a-fort.play.bloxity.io` (prod) and
+   `https://build-a-fort.dev.play.bloxity.io` (dev); the backend's HTTP API is
+   `https://build-a-fort.host.bloxity.io` (dev: `build-a-fort.dev.host.bloxity.io`).
 
 Legion injects `PORT`, `MONGODB_URI`, `BLOXITY_GAME_ID` and the rest; `/health` answers at
 once. On a deploy the old pod gets SIGTERM: every world tells its players a server update is

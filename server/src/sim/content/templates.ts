@@ -2,7 +2,7 @@
  * Templates: one description -> a whole family of blocks / items / recipes. New wood types, tool
  * tiers or storage blocks are one line of data each (content/data/*), never copied by hand.
  */
-import { B, RENDER_LOW, RENDER_CROP, RENDER_CROSS } from './ids.ts'
+import { B, RENDER_SHAPE, RENDER_CROP, RENDER_CROSS } from './ids.ts'
 import type { ArmorTierData, BlockData, Category, CropData, FlowerData, ItemData, LootTable, OreData, RecipeData, ToolTierData, ToolTypeData, WoodData } from './types.ts'
 
 export const cube = (t: string) => [t, t, t, t, t, t]
@@ -17,7 +17,6 @@ export const fronted = (front: string, side: string, top: string, frontFace: num
 export const FACING_FACE = [5, 0, 4, 1]
 /** the face on the other side: +x <-> -x, +y <-> -y, +z <-> -z */
 export const OPPOSITE_FACE = [1, 0, 3, 2, 5, 4]
-const FACING_NAMES = ['n', 'e', 's', 'w']
 
 // ------------------------------------------------------------ wood
 
@@ -285,16 +284,58 @@ export const chestBlocks = (): BlockData[] => [
   })
 ]
 
-/** beds: 9/16 high, two blocks per facing; breaking either half drops one bed (session.ts) */
+/*
+ * A bed (the user, 2026-12-16, from a photo): a tall white head board, white sheets, two pillows and a
+ * blanket in the bed's colour, an oak frame, and an oak foot board with corner posts, a top rail and two
+ * dark bands. Two blocks: boxes in 1/16 for a bed whose head points north (the head half's board at
+ * z 0, the foot half's board at z 16), turned by shape.facing; each box its own texture (boxTiles), all
+ * textures other blocks use already. The mattress is as high as the old low-box bed (9/16) for walking
+ * and jumping on it; the head board stops the player too.
+ */
+const BED_HEAD_BOXES = [
+  0, 0, 0, 16, 16, 3, // head board
+  0, 2, 3, 16, 5, 16, // frame
+  1, 5, 3, 15, 9, 9, // sheet (the rest of the mattress lies under the blanket)
+  0, 5, 8, 16, 10, 16, // blanket
+  2, 9, 3, 7, 11, 7, // pillows
+  9, 9, 3, 14, 11, 7
+]
+const BED_FOOT_BOXES = [
+  0, 2, 0, 16, 5, 13, // frame
+  0, 5, 0, 16, 10, 13, // blanket
+  0, 0, 13, 16, 12, 15, // foot board
+  0, 12, 12, 16, 13, 16, // its top rail
+  0, 0, 13, 2, 13, 16, // corner posts
+  14, 0, 13, 16, 13, 16,
+  2, 2, 15, 14, 3, 16, // two dark bands across it
+  2, 8, 15, 14, 9, 16
+]
+const BED_HEAD_COLLIDE = [0, 0, 0, 16, 9, 16, 0, 0, 0, 16, 16, 3]
+const BED_FOOT_COLLIDE = [0, 0, 0, 16, 9, 16]
+/** one half of a bed facing `facing` (the head the way the player looked), its blanket and pillows' textures */
+export const bedHalf = (id: number, name: string, part: 'foot' | 'head', facing: number, blanket: string, pillow: string): BlockData => {
+  const head = part === 'head'
+  return {
+    id,
+    name,
+    // (what break particles show: the blanket)
+    faces: new Array(6).fill(blanket),
+    render: RENDER_SHAPE,
+    shape: { kind: 'boxes', facing },
+    boxes: head ? BED_HEAD_BOXES : BED_FOOT_BOXES,
+    collide: head ? BED_HEAD_COLLIDE : BED_FOOT_COLLIDE,
+    boxTiles: head
+      ? ['white_concrete', 'oak_planks', 'white_wool', blanket, pillow, pillow]
+      : ['oak_planks', blanket, 'oak_planks', 'oak_planks', 'oak_planks', 'oak_planks', 'gray_concrete', 'gray_concrete'],
+    opaque: false,
+    lightOpacity: 0,
+    hardness: 0.2,
+    loot: null,
+    item: false,
+    sound: 'wood'
+  }
+}
+
+/** the red bed: two blocks per facing; breaking either half drops one bed (session.ts) */
 export const bedBlocks = (): BlockData[] =>
-  [0, 1, 2, 3].flatMap(f =>
-    (['foot', 'head'] as const).map(part => {
-      const faces: string[] = new Array(6).fill(`bed_side_${part}`)
-      faces[2] = `bed_top_${part}_${FACING_NAMES[f]}`
-      faces[3] = 'bed_bottom'
-      // the head board points towards the facing, the foot board away from it
-      if (part === 'head') faces[FACING_FACE[f]] = 'bed_end_head'
-      else faces[OPPOSITE_FACE[FACING_FACE[f]]] = 'bed_end_foot'
-      return { id: (part === 'foot' ? B.bed_foot_n : B.bed_head_n) + f, name: 'bed', faces, render: RENDER_LOW, height: 9, opaque: false, lightOpacity: 0, hardness: 0.2, loot: null, item: false, sound: 'wood' as const }
-    })
-  )
+  [0, 1, 2, 3].flatMap(f => (['foot', 'head'] as const).map(part => bedHalf((part === 'foot' ? B.bed_foot_n : B.bed_head_n) + f, 'bed', part, f, 'red_wool', 'red_wool')))

@@ -76,6 +76,26 @@ export type BlockData = {
   harvest?: { into: number; loot: string }
   /** not a full cube (sim/shapes.ts): stairs, slabs, walls, fences, panes, gates, doors, trapdoors, carpets */
   shape?: { kind: ShapeKind; facing?: number; top?: boolean; upper?: boolean; open?: boolean; level?: number }
+  /**
+   * shape kind 'boxes' (modern world, data/city.ts): the boxes it is drawn with, 1/16 units, given for
+   * facing north (shape.facing turns them); `collide`: the boxes the player bumps into (default: the same)
+   */
+  boxes?: number[]
+  collide?: number[]
+  /**
+   * one texture per box of `boxes` (in their order), on all its faces, cropped to the box like `faces`:
+   * a thing of several materials in one block (beds: white head board, sheets, a coloured blanket, an oak
+   * frame). Without it every box takes `faces`
+   */
+  boxTiles?: string[]
+  /**
+   * one cell of a model of several blocks (cars: data/city.ts): `cells` are every part's cell (dx, dy,
+   * dz, given for facing north) from part 0's, `first` the id of part 0 in this facing; the parts are
+   * ids first .. first + parts - 1. Placed together from part 0, taken away together (sim/session.ts)
+   */
+  model?: { first: number; part: number; cells: number[] }
+  /** a cube that lies the way the player looks (road markings): one of `count` ids from `first` (2: n-s, e-w; 4: n e s w) */
+  turn?: { first: number; count: 2 | 4 }
   /** right-click turns it into this block (doors, gates, trapdoors open / close) */
   toggle?: number
   /** the other block of a two-block piece (a door's other half, `dy` above / below): placed with it, removed with it */
@@ -141,6 +161,8 @@ export type ShapeKind =
   | 'garden_lamp'
   | 'chandelier'
   | 'wall_lamp'
+  // modern world (2026-12): boxes given as data (BlockData.boxes), cars as models of several blocks
+  | 'boxes'
 
 /**
  * soil = grass / dirt / farmland / moss / mud; farmland; sand = sand / red sand; solid = any solid

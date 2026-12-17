@@ -15,7 +15,7 @@
 import { perlin } from './noise.ts'
 import { B, BLOCK_LIMIT, SOLID } from './blocks.ts'
 import { CHUNK, HEIGHT, LAVA_LEVEL, SEA_LEVEL } from './constants.ts'
-import { FLOWERS, NATURE, ORES as ORE_DATA, WOODS } from './content/index.ts'
+import { BLOCK_DATA, FLOWERS, NATURE, ORES as ORE_DATA, WOODS } from './content/index.ts'
 import { hash32, hash3, rng } from './random.ts'
 import { buildCactus, buildTree } from './trees.ts'
 import { colorId } from './content/building-templates.ts'
@@ -24,7 +24,8 @@ import { driftLootAt, generateDrift, isDrift, isDriftChunk } from './drift.ts'
 import { generateSkylands, isSky, isSkyChunk, skyLootAt } from './skylands.ts'
 import { buildStructure, STRUCTURES_IN, STRUCTURE_REACH, WOOD_IN, type Structure, type StructureKind } from './structures.ts'
 import { VILLAGE_CELL, VILLAGE_RADIUS, buildPart, nearVillagePart, onPath, partFoundation, planVillage, type Village } from './villages.ts'
-import { LAYOUT_HALF, LOBBY_HALF, LOBBY_SPAWN, PLOT_COUNT, PLOT_GROUND_Y, PLOT_SIZE, plotAt, plotOrigin, plotSign } from './plots.ts'
+import { GROUND_SIZE, GROUND_X0, GROUND_Y, GROUND_Z0, GROUND_Z1, LOBBY_HALF_X, LOBBY_SPAWN, LOBBY_Z0, LOBBY_Z1, PATH_HALF, inGround, inLayout, inLobby } from './ground.ts'
+import { lobbyFloor, lobbyProps } from './lobby.ts'
 
 export { hash32, hash3, rng } from './random.ts'
 
@@ -54,9 +55,9 @@ export const BIOME = {
 export type BiomeId = (typeof BIOME)[keyof typeof BIOME]
 export const BIOME_NAMES = ['ocean', 'beach', 'plains', 'forest', 'desert', 'snowy', 'mountains', 'peaks', 'meadow', 'marsh', 'autumn_forest', 'redwood_grove', 'canyon', 'glacier', 'cinder_wastes', 'charwood', 'ash_dunes', 'drift']
 
-import { GEN_PLOTS, GEN_VOID, isMadeWorld } from './gens.ts'
+import { GEN_GROUND, GEN_VOID, isMadeWorld } from './gens.ts'
 // (the generation versions: gens.ts)
-export { GEN_LATEST, GEN_PLOTS, GEN_VOID, isMadeWorld } from './gens.ts'
+export { GEN_LATEST, GEN_GROUND, GEN_VOID, isMadeWorld } from './gens.ts'
 /** y of an island's own block in a void world (players stand on it at VOID_ISLE_Y + 1) */
 export const VOID_ISLE_Y = 63
 
@@ -150,7 +151,7 @@ export const refineBiome = (b: BiomeId, h: number, t: number, m: number): BiomeI
 export const BIOME_BASE: BiomeId[] = [0, 1, 2, 3, 4, 5, 6, 7, BIOME.plains, BIOME.plains, BIOME.forest, BIOME.forest, BIOME.mountains, BIOME.snowy, BIOME.cinder_wastes, BIOME.charwood, BIOME.ash_dunes, BIOME.drift]
 
 export const biomeAt = (seed: number, x: number, z: number, gen = 1) => {
-  // the void has no land, Plot Build's is all one meadow-green ground: plains weather and tints everywhere
+  // the void has no land, Build Ground's is all one meadow-green ground: plains weather and tints everywhere
   if (isMadeWorld(gen)) return BIOME.plains as BiomeId
   if (isCinder(x)) return (BIOME.cinder_wastes + cinderRegion(seed, x, z)) as BiomeId
   if (isDrift(z)) return BIOME.drift as BiomeId
@@ -379,61 +380,76 @@ const temps = new Float32Array(CHUNK * CHUNK)
 const humid = new Float32Array(CHUNK * CHUNK)
 const caveGrid = new Float32Array(5 * 5 * GRID_Y * 3)
 
-// ------------------------------------------------------------ Plot Build's ground (GEN_PLOTS)
+// ------------------------------------------------------------ the Build Ground (GEN_GROUND, ground.ts)
 
-/** lamps along the lobby: their x (z: PLOT_LAMP_Z), clear of the signs in front of the plots */
-const PLOT_LAMP_X = [-144, -80, -16, 16, 80, 144]
-const PLOT_LAMP_Z = [-LOBBY_HALF + 3, LOBBY_HALF - 4]
-/** the signs in front of the plots, by column ("x,z" -> sign id) */
-const PLOT_SIGNS = new Map<string, number>()
-for (let i = 0; i < PLOT_COUNT; i++) {
-  const s = plotSign(i)
-  PLOT_SIGNS.set(`${s.x},${s.z}`, B.sign_0 + s.facing)
+const GROUND_X1 = GROUND_X0 + GROUND_SIZE
+/** is (x, z) on the path's opening through the border (the gate)? */
+const inGate = (x: number, z: number) => z === GROUND_Z1 && x >= -PATH_HALF && x < PATH_HALF
+/** the gate's two pillars stand on the border either side of the path */
+const PILLAR_X = [-PATH_HALF - 1, PATH_HALF]
+/** lamp posts ("x,z") along the ground's border every 32 blocks (lit at night; the lobby's: sim/lobby.ts) */
+const GROUND_LAMPS = new Set<string>()
+for (let x = GROUND_X0 + 16; x < GROUND_X1; x += 32)
+  for (const z of [GROUND_Z0 - 1, GROUND_Z1]) if (!(z === GROUND_Z1 && Math.abs(x) <= PATH_HALF + 2)) GROUND_LAMPS.add(`${x},${z}`)
+for (let z = GROUND_Z0 + 16; z < GROUND_Z1; z += 32) for (const x of [GROUND_X0 - 1, GROUND_X1]) GROUND_LAMPS.add(`${x},${z}`)
+for (const x of [GROUND_X0 - 1, GROUND_X1]) for (const z of [GROUND_Z0 - 1, GROUND_Z1]) GROUND_LAMPS.add(`${x},${z}`)
+
+/** the path from the lobby to the gate: paved as the lobby's walk */
+const PATH_PAVING = BLOCK_DATA.find(b => b?.name === 'travertine')!.id
+/** the top block at column (x, z) (y = GROUND_Y) */
+const groundTop = (x: number, z: number): number => {
+  // the build ground: grass
+  if (inGround(x, z)) return B.grass_block
+  // its border, one block wide and flush with the ground: stone bricks, the path through the gate
+  if (x >= GROUND_X0 - 1 && x <= GROUND_X1 && z >= GROUND_Z0 - 1 && z <= GROUND_Z1) return inGate(x, z) ? B.smooth_stone : B.stone_bricks
+  if (inLobby(x, z)) {
+    // the plaza's kerb (open where the path leaves it) and the path's kerbs; the path paved as the walk
+    if (z >= LOBBY_Z0) {
+      const kerb = x === -LOBBY_HALF_X || x === LOBBY_HALF_X - 1 || z === LOBBY_Z1 - 1 || (z === LOBBY_Z0 && (x < -PATH_HALF || x >= PATH_HALF))
+      if (kerb) return B.stone_bricks
+    } else return x === -PATH_HALF || x === PATH_HALF - 1 ? B.stone_bricks : PATH_PAVING
+    // the town square (sim/lobby.ts): a marble star, gardens, benches, the boards
+    return lobbyFloor(x, z)
+  }
+  return B.air
 }
 
-/** the top block of Plot Build's ground at column (x, z) (y = PLOT_GROUND_Y) */
-const plotGroundTop = (x: number, z: number): number => {
-  // a plot: plain grass, the same on every plot (builds move between plots as their chunks' edits)
-  if (plotAt(x, z) >= 0) return B.grass_block
-  // a stone brick line round each plot, flush with the ground
-  for (let i = 0; i < PLOT_COUNT; i++) {
-    const [x0, z0] = plotOrigin(i)
-    if (x >= x0 - 1 && x <= x0 + PLOT_SIZE && z >= z0 - 1 && z <= z0 + PLOT_SIZE) return B.stone_bricks
-  }
-  const inRows = Math.abs(x + 0.5) < LAYOUT_HALF - 8
-  // the lobby street: smooth stone, stone brick kerbs, a quartz star in the middle where everyone comes in
-  if (inRows && z >= -LOBBY_HALF && z < LOBBY_HALF) {
-    if (z === -LOBBY_HALF || z === LOBBY_HALF - 1) return B.stone_bricks
-    if (Math.abs(x + 0.5) + Math.abs(z + 0.5) < 10) return B.quartz_block
-    return B.smooth_stone
-  }
-  // the cross street between the middle plots
-  if (x >= -LOBBY_HALF && x < LOBBY_HALF && Math.abs(z + 0.5) < LAYOUT_HALF / 2) return x === -LOBBY_HALF || x === LOBBY_HALF - 1 ? B.stone_bricks : B.smooth_stone
-  return B.grass_block
-}
-
-/** Plot Build's flat ground: bedrock, stone, dirt, then the top block; lamps and the owners' signs in the lobby */
-const generatePlots = (cx: number, cz: number, out: Uint16Array) => {
+/**
+ * The Build Ground: under the layout (the ground with its border, the path, the lobby) bedrock, stone,
+ * dirt and the top block, the lamps and the gate's arch; everywhere else nothing (the layout floats in
+ * the sky: the user, 2026-12-16, "only the lobby and the ground")
+ */
+const generateGround = (cx: number, cz: number, out: Uint16Array) => {
   out.fill(B.air)
   const ox = cx * CHUNK
   const oz = cz * CHUNK
-  const y0 = PLOT_GROUND_Y
+  const y0 = GROUND_Y
   for (let lz = 0; lz < CHUNK; lz++)
     for (let lx = 0; lx < CHUNK; lx++) {
       const x = ox + lx
       const z = oz + lz
+      if (!inLayout(x, z)) continue
       out[index(lx, 0, lz)] = B.bedrock
       for (let y = 1; y < y0 - 3; y++) out[index(lx, y, lz)] = B.stone
       for (let y = y0 - 3; y < y0; y++) out[index(lx, y, lz)] = B.dirt
-      out[index(lx, y0, lz)] = plotGroundTop(x, z)
-      const sign = PLOT_SIGNS.get(`${x},${z}`)
-      if (sign !== undefined) out[index(lx, y0 + 1, lz)] = sign
-      else if (PLOT_LAMP_Z.includes(z) && PLOT_LAMP_X.includes(x)) {
+      out[index(lx, y0, lz)] = groundTop(x, z)
+      if (GROUND_LAMPS.has(`${x},${z}`)) {
         out[index(lx, y0 + 1, lz)] = B.lamp_post
         out[index(lx, y0 + 2, lz)] = B.lamp_post
         out[index(lx, y0 + 3, lz)] = B.street_lamp
       }
+      // the gate: two pillars and a lintel over the path, lanterns on top and hanging under it
+      if (z === GROUND_Z1 && x >= PILLAR_X[0] && x <= PILLAR_X[1]) {
+        const pillar = x === PILLAR_X[0] || x === PILLAR_X[1]
+        if (pillar) {
+          for (let y = y0 + 1; y <= y0 + 5; y++) out[index(lx, y, lz)] = B.chiseled_stone_bricks
+          out[index(lx, y0 + 7, lz)] = B.lantern
+        } else if (x === -2 || x === 1) out[index(lx, y0 + 5, lz)] = B.hanging_lantern
+        out[index(lx, y0 + 6, lz)] = B.stone_bricks
+      }
     }
+  // the lobby's benches, trees, hedges, flowers and boards
+  lobbyProps(cx, cz, out, index)
 }
 
 /** version: the world's generation version (1 = before content phase 7; see GEN_LATEST) */
@@ -448,8 +464,8 @@ export const generateChunk = (seed: number, cx: number, cz: number, out: Uint16A
     out.fill(B.air)
     return
   }
-  // Plot Build: the flat ground with its lobby and plots (every chunk, the far bands too)
-  if (opts.version === GEN_PLOTS) return generatePlots(cx, cz, out)
+  // the Build Ground: the flat ground with its lobby (every chunk, the far bands too)
+  if (opts.version === GEN_GROUND) return generateGround(cx, cz, out)
   // the far band is the Cinderlands (every generation version: never reachable on foot before)
   if (isCinderChunk(cx)) return generateCinder(seed, cx, cz, out)
   // content phase 12: the far z band is the Drift (every generation version: never reachable on foot before)
@@ -1081,7 +1097,7 @@ const placePlants = (out: Uint16Array, seed: number, c: Ctx, cx: number, cz: num
 /** A dry, open land column near (x0, z0) to spawn on. */
 export const findSpawn = (seed: number, x0 = 0, z0 = 0, gen = 1) => {
   if (gen === GEN_VOID) return { x: x0 + 0.5, y: VOID_ISLE_Y + 1, z: z0 + 0.5 }
-  if (gen === GEN_PLOTS) return { ...LOBBY_SPAWN }
+  if (gen === GEN_GROUND) return { ...LOBBY_SPAWN }
   for (let r = 0; r <= 512; r += 4) {
     const steps = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / 4)
     for (let s = 0; s < steps; s++) {
@@ -1152,8 +1168,8 @@ export const spawnSpot = (seed: number, x: number, z: number, gen: number, woods
 export const findWorldSpawn = (seed: number, gen = 1) => {
   // One Block: on the first island's block
   if (gen === GEN_VOID) return { x: 0.5, y: VOID_ISLE_Y + 1, z: 0.5 }
-  // Plot Build: the middle of the lobby
-  if (gen === GEN_PLOTS) return { ...LOBBY_SPAWN }
+  // Build Ground: the middle of the lobby
+  if (gen === GEN_GROUND) return { ...LOBBY_SPAWN }
   for (const [woods, far] of [[true, 640], [false, 768]] as const)
     for (let r = 0; r <= far; r += 8) {
       const steps = r === 0 ? 1 : Math.ceil((2 * Math.PI * r) / 8)

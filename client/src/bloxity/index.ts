@@ -1,12 +1,12 @@
 /**
  * Boxity integration - the single place the game talks to window.Legion.SDK.
  *
- * - init() once on startup (before any namespace is used)
+ * - init() on startup (before any namespace is used); a late SDK is taken in when it comes
  * - ONE auth.onUserChanged subscription is the source of truth for auth
  * - settings, ads, chat, player events and avatar changes are fanned out to
  *   the game through small typed listeners
  *
- * The SDK is loaded by <script src="https://sdk.bloxity.io/legion-sdk.min.js">
+ * The SDK is loaded by <script src="https://sdk.bloxity.io/v1/legion-sdk.min.js">
  * in index.html. Everything here is a no-op when it is missing, so the game
  * still runs on a page that has no Boxity at all.
  */
@@ -14,7 +14,7 @@ import { getBloxityEnv, onBloxityEnvChanged } from './env'
 import { loadEmotes } from './avatar'
 
 /** Game id this game is registered under on bloxity.io (same as the hosting id). */
-export const GAME_SLUG = 'minebuild'
+export const GAME_SLUG = 'build-a-fort'
 /**
  * Ads, for now OFF (set true to bring them back): no banners on any screen (every screen is declared
  * `show: false` and the game never asks for an ad screen), and the game's own death screen (no ad
@@ -31,7 +31,7 @@ export const ADS_ENABLED = false
  * SDK's matchmaker points at localhost and would only fail (404) and retry for a minute. The built
  * game (deployed to Legion) uses the hosted server.
  */
-export const HOSTING_ID = import.meta.env.DEV ? '' : 'minebuild'
+export const HOSTING_ID = import.meta.env.DEV ? '' : 'build-a-fort'
 /** where a guest's made-up name is kept (this device) */
 const GUEST_NAME_KEY = 'minebuild.guestName'
 /** this browser's guest secrets (a guest's multiplayer progress): one for each tab open at once */
@@ -161,6 +161,7 @@ export const SETTING_KEYS = [
   'graphics_quality',
   'show_fps',
   'camera_sensitivity',
+  'enable_chat',
   'fullscreen'
 ] as const
 export type SettingKey = (typeof SETTING_KEYS)[number]
@@ -208,27 +209,40 @@ class Boxity {
   private screenHandle: LegionAdScreen | null = null
   private unsubs: (() => void)[] = []
 
-  /** Call ONCE on startup, before anything else touches the SDK. */
+  private settle = () => {}
+  /**
+   * Settles once the SDK is in (init found it) or known to be missing (giveUp). Joining a room waits for
+   * it: the matchmaker and the player's identity are the SDK's. The menu does not (main.ts: 1.5 s at most).
+   */
+  readonly ready = new Promise<void>(resolve => (this.settle = resolve))
+  /** what the game told the platform before the SDK came (a late SDK is told it then) */
+  private loaded = false
+  private inGameplay = false
+  private room = ''
+
+  /**
+   * Call on startup, before anything else touches the SDK. Its script not in yet (slow on a phone): the
+   * game goes on without it, and init() is called again when it arrives (or giveUp() when it never does).
+   */
   init() {
     if (this.initialized) return
-    this.initialized = true
     const sdk = window.Legion?.SDK ?? null
+    if (!sdk) return
+    this.initialized = true
     this.sdk = sdk
-    if (!sdk) {
-      console.warn('[bloxity] SDK not loaded; running without Boxity')
-      return
-    }
 
     try {
       sdk.init({ gameSlug: GAME_SLUG })
     } catch (e) {
       console.error('[bloxity] init failed', e)
       this.sdk = null
+      this.settle()
       return
     }
 
-    // features Boxity draws itself (emote picker)
+    // features Boxity draws itself (emote picker), and the players' walking animations (bloxity/avatar.ts)
     sdk.game.registerFeature('emotes')
+    sdk.game.registerFeature('walks')
 
     // ad breaks: pause + mute; resume + restore
     this.unsubs.push(
@@ -270,6 +284,12 @@ class Boxity {
         sdk.settings.listen(key, value => this.onSetting.emit({ key, value }))
       )
     }
+    // every setting applied once now (listen already fires with the current value; this is the SDK's own catch-all)
+    try {
+      sdk.settings.triggerAll()
+    } catch {
+      /* an older SDK */
+    }
 
     // player events from the portal
     this.unsubs.push(
@@ -303,7 +323,24 @@ class Boxity {
       })
     )
 
+    // came after the menu was up: what the platform missed meanwhile
+    try {
+      if (this.loaded) sdk.game.loadingEnd()
+      if (this.room) sdk.game.updateRoom(this.room)
+      if (this.inGameplay) sdk.game.gameplayStart()
+    } catch (e) {
+      console.warn('[bloxity] late catch-up failed', e)
+    }
+    this.settle()
     console.log('[bloxity] init ok', { env: getBloxityEnv(), embedded: this.isEmbedded() })
+  }
+
+  /** the SDK never came (failed to load, blocked, or 15 s): the game runs without Boxity */
+  giveUp() {
+    if (this.initialized) return
+    this.initialized = true
+    console.warn('[bloxity] SDK not loaded; running without Boxity')
+    this.settle()
   }
 
   // ------------------------------------------------------------ helpers
@@ -392,9 +429,9 @@ class Boxity {
   }
 
   /**
-   * Invite a friend: Boxity's link to this game carrying the friend code (`ref`). In a multiplayer
-   * world (`inRoom`) it also carries the room, so the friend lands in the same world; elsewhere none.
-   * Without the SDK: this page's own address.
+   * Invite friends: Boxity's link to this game carrying a code (`ref`: Build Ground's room code, ui/rooms.ts
+   * linkedRoom). In a room (`inRoom`) it also carries the room, so the friend lands in the same one;
+   * elsewhere none. Without the SDK: this page's own address (?join=).
    */
   inviteLink(code: string, inRoom: boolean) {
     try {
@@ -403,7 +440,22 @@ class Boxity {
     } catch {
       /* the page's own address below */
     }
-    return `${location.origin}${location.pathname}?ref=${encodeURIComponent(code)}`
+    return `${location.origin}${location.pathname}?join=${encodeURIComponent(code)}`
+  }
+
+  /**
+   * Boxity's invite into the room played now: the friend gets a message, and its Join opens the game in this
+   * room. The room is told to Boxity first (updateRoom), so the invite carries the right one.
+   */
+  async inviteFriend(userId: string) {
+    if (!this.sdk || !userId) return false
+    try {
+      if (this.room) this.sdk.game.updateRoom(this.room)
+      return !!(await this.sdk.social.inviteFriend(userId))
+    } catch (e) {
+      console.warn('[bloxity] invite failed', e)
+      return false
+    }
   }
 
   /** Boxity's sign-in popup (a guest asked to sign in); true once signed in */
@@ -446,15 +498,19 @@ class Boxity {
     this.sdk?.game.loadingStep(text)
   }
   loadingEnd() {
+    this.loaded = true
     this.sdk?.game.loadingEnd()
   }
   gameplayStart() {
+    this.inGameplay = true
     this.sdk?.game.gameplayStart()
   }
   gameplayEnd() {
+    this.inGameplay = false
     this.sdk?.game.gameplayEnd()
   }
   updateRoom(roomId: string) {
+    this.room = roomId
     this.sdk?.game.updateRoom(roomId)
   }
   playerJoined(username: string) {

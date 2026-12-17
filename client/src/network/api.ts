@@ -134,6 +134,21 @@ export type QuickPick = { maxOnline: number; publicSeats: number; worldId?: stri
 export const quickPlay = (exclude: string[] = [], mode: GameMode = 'survival') =>
   call<QuickPick>(`/api/quickplay?mode=${mode}${exclude.length ? `&exclude=${encodeURIComponent(exclude.join(','))}` : ''}`)
 
+/** Quick Play's pick asked for as the page starts (network warmJoin), its answer kept for the first Quick Play */
+let earlyPick: { at: number; mode: GameMode; pick: Promise<QuickPick> } | null = null
+const EARLY_PICK_MS = 15_000
+export const quickPlaySoon = (mode: GameMode) => {
+  const pick = quickPlay([], mode)
+  pick.catch(() => {})
+  earlyPick = { at: performance.now(), mode, pick }
+}
+/** the early pick (taken once), if it is for this mode and still fresh; null: ask now */
+export const takeQuickPlay = (mode: GameMode) => {
+  const e = earlyPick
+  earlyPick = null
+  return e && e.mode === mode && performance.now() - e.at < EARLY_PICK_MS ? e.pick : null
+}
+
 /**
  * One Block's Quick Join: the world with the player's island first (home: true): the account's (signed
  * in), else this browser guest's (`guestKey`, in the body, never in an address), else `home` (the One

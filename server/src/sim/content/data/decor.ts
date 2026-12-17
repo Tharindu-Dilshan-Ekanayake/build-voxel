@@ -13,9 +13,9 @@
  *   coloured beds: 2384 + colour slot (BED_COLORS) * 8 + (head 4) + facing (the red bed keeps its old ids)
  * A wall block's side is the side of the block it hangs on (0 n, 1 e, 2 s, 3 w), like ladders.
  */
-import { B, RENDER_LOW, RENDER_SHAPE } from '../ids.ts'
+import { B, RENDER_SHAPE } from '../ids.ts'
 import type { BlockData, ItemData, RecipeData } from '../types.ts'
-import { FACING_FACE, OPPOSITE_FACE } from '../templates.ts'
+import { bedHalf } from '../templates.ts'
 import { COLORS } from './building.ts'
 import { STONE_BASE } from '../building-templates.ts'
 import { WOODS } from './woods.ts'
@@ -25,7 +25,6 @@ export const LAMP_COLORS = ['white', 'red', 'orange', 'yellow', 'lime', 'light_b
 /** blankets of the coloured beds (the plain red bed is the first bed: `bed`) */
 export const BED_COLORS = ['white', 'orange', 'yellow', 'lime', 'light_blue', 'blue', 'pink', 'purple'] as const
 export const colorBedId = (slot: number, head: boolean, facing: number) => B.color_bed_0 + slot * 8 + (head ? 4 : 0) + facing
-const FACING_NAMES = ['n', 'e', 's', 'w']
 const title = (id: string) => id.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ')
 
 const WOOD_BASE = 768
@@ -215,14 +214,8 @@ export const DECOR_BLOCKS: BlockData[] = [
   // coloured beds: like the red one (two halves, the head the way the player looked), another blanket
   ...BED_COLORS.flatMap((c, slot) =>
     SIDES.flatMap(f =>
-      (['foot', 'head'] as const).map(part => {
-        const faces: string[] = new Array(6).fill(`${c}_bed_side_${part}`)
-        faces[2] = `${c}_bed_top_${part}_${FACING_NAMES[f]}`
-        faces[3] = 'bed_bottom'
-        if (part === 'head') faces[FACING_FACE[f]] = 'bed_end_head'
-        else faces[OPPOSITE_FACE[FACING_FACE[f]]] = `${c}_bed_end_foot`
-        return { id: colorBedId(slot, part === 'head', f), name: `${c}_bed`, faces, render: RENDER_LOW, height: 9, opaque: false, lightOpacity: 0, hardness: 0.2, loot: null, item: false, sound: 'wood' as const }
-      })
+      // (a white blanket is quilted: plain white wool would not show on the white sheets)
+      (['foot', 'head'] as const).map(part => bedHalf(colorBedId(slot, part === 'head', f), `${c}_bed`, part, f, c === 'white' ? 'white_quilted_wool' : `${c}_wool`, `${c}_wool`))
     )
   ),
   // banners: a cloth hanging from a rod on a wall

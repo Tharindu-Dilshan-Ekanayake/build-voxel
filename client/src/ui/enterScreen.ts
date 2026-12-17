@@ -3,8 +3,9 @@
  * while the land came in round them chunk by chunk; now this covers the wait until the land round the
  * player is drawn (VoxelTerrain.landAround: made, meshed and in its region's meshes), then fades out.
  *
- * The boot screen's look (index.html): the evening sky, the turning block, the green bar, with the
- * world's name over it and a tip at the bottom. It also covers a long jump (a respawn far away, an
+ * The boot screen's look (index.html): the sunset sky, the fort that builds up as the land comes in
+ * (its rules are in index.html's style, kept with the page), the bar, with the world's name over it and
+ * a tip at the bottom. It also covers a long jump (a respawn far away, an
  * Ember Gate, another island) when the land there is not drawn yet. Meanwhile the player waits on
  * their block (Control.held) and region uploads are not held back (VoxelTerrain.loading).
  */
@@ -28,16 +29,18 @@ const NEVER_MS = 30000
 const FADE_MS = 350
 
 const TIPS = [
-  'Tip: your plot is yours alone: nobody else can build on it or break your builds',
-  'Tip: everything you build on your plot is saved to your account',
-  'Tip: My Plot takes you straight back to your own plot',
+  'Tip: everyone in your room builds on one big ground: team up and build a huge fort',
+  'Tip: everything built on the ground stays with the room, there the next time you come',
+  'Tip: Build Ground takes you through the gate, Lobby brings you back',
   'Tip: the inventory has every block in the game',
   'Tip: double-tap Jump to fly',
   'Tip: sneak at an edge and you will not fall off',
   'Tip: levers, buttons and pressure plates power doors, lamps and pistons',
-  'Tip: bring the night with the moon button and see your lights shine',
-  'Tip: rails and a cart make a ride round your plot',
-  'Tip: chat with the other builders in your room'
+  'Tip: day and night take 10 minutes each: at night your lamps and lights shine',
+  'Tip: rails and a cart make a ride round the whole ground',
+  'Tip: chat with the other builders in your room',
+  'Tip: With Friends (in the Esc menu) makes a room of your own: only friends you invite come in',
+  'Tip: castle stone, towers and gates: a fort is a great first build'
 ]
 
 export default class EnterScreen {
@@ -49,8 +52,8 @@ export default class EnterScreen {
     el.setAttribute('aria-live', 'polite')
     el.innerHTML =
       '<div class="es-stars"></div><div class="es-hills"></div>' +
-      '<div class="es-scene"><div class="es-cube"><i class="t"></i><i class="s f"></i><i class="s b"></i><i class="s l"></i><i class="s r"></i></div></div>' +
       '<div class="es-title"></div>' +
+      '<div class="fort" aria-hidden="true"><div class="ghost"></div><div class="rise"><div class="stone"></div><i class="slit l"></i><i class="slit r"></i><i class="gate"></i></div><i class="flag l"></i><i class="flag r"></i><i class="drop"></i></div>' +
       '<div class="es-bar"><div></div></div>' +
       '<div class="es-info"><span class="es-step"></span><span class="es-pct"></span></div>' +
       '<div class="es-tip"></div>'
@@ -86,6 +89,8 @@ export default class EnterScreen {
   private goneTimer: ReturnType<typeof setTimeout> | 0 = 0
   /** called as it starts to fade (the player can move) */
   onDone: (() => void) | null = null
+  /** also waited for before it goes (main.ts: the shaders compiled, a program a task, as the local lobby opens) */
+  waitFor: (() => boolean) | null = null
 
   private near() {
     return Math.min(NEAR, this.terrain.radius)
@@ -151,7 +156,7 @@ export default class EnterScreen {
     const real = s.nearAll ? 0.35 * (s.made / s.madeAll) + 0.65 * (s.near / s.nearAll) : 1
     this.shown = Math.max(this.shown, this.shown + (real - this.shown) * 0.3)
     // in, and the player on their block (a paused single player world settles when it goes on)
-    const ready = s.near >= s.nearAll && (!this.control.landWait || this.control.paused)
+    const ready = s.near >= s.nearAll && (!this.control.landWait || this.control.paused) && (!this.waitFor || this.waitFor())
     this.readyFrames = ready ? this.readyFrames + 1 : 0
     if (this.readyFrames > SETTLE_FRAMES || performance.now() - this.openAt > MAX_MS) {
       this.finish()
@@ -166,6 +171,7 @@ export default class EnterScreen {
     if (pct !== this.pctShown) {
       this.pctShown = pct
       this.barEl.style.width = `${pct}%`
+      this.el.style.setProperty('--p', `${Math.max(4, pct)}%`)
       this.pctEl.textContent = `${pct}%`
     }
     if (step !== this.stepShown) {

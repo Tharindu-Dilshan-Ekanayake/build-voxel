@@ -30,6 +30,8 @@ import { DRIFT_BLOCKS } from './drift.ts'
 import { DECOR_BLOCKS, MODERN_BLOCKS } from './decor.ts'
 import { AUTUMN_BLOCKS } from './autumn.ts'
 import { SKY_BLOCKS } from './skylands.ts'
+import { CITY_BLOCKS } from './city.ts'
+import { PAINT_BLOCKS } from './paint.ts'
 
 const grassSides = ['grass_block_side', 'grass_block_side', 'grass_block_top', 'dirt', 'grass_block_side', 'grass_block_side']
 const snowySides = ['grass_block_snow', 'grass_block_snow', 'snow', 'dirt', 'grass_block_snow', 'grass_block_snow']
@@ -183,5 +185,8 @@ export const BLOCKS: BlockData[] = [
   ...MODERN_BLOCKS,
   // players' asks (2026-12): autumn crowns, the Skylands (data/autumn.ts, data/skylands.ts)
   ...AUTUMN_BLOCKS,
-  ...SKY_BLOCKS
+  ...SKY_BLOCKS,
+  // the modern world (2026-12-16): roads, city things, a home's things, parks, cars (data/city.ts)
+  ...CITY_BLOCKS,
+  ...PAINT_BLOCKS
 ]

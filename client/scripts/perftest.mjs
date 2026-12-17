@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * Performance test (Plot Build): the game's heaviest views, in a real room of the game server, in headless
+ * Performance test (Build Ground): the game's heaviest views, in a real room of the game server, in headless
  * Chrome on a desktop (HIGH, 2x pixels) and a phone (LOW, CPU 4x slower), against the budgets.
  *
  *   npm run build                (once: the test runs server/build)
  *   npm run perftest             (needs Chrome or Edge; CHROME_PATH chooses one)
  *   npm run perftest -- --only phone
  *
- * The page joins a room by itself, as the game does. Views: the lobby; the whole layout from above (all
- * 8 plots and the lobby); all 8 plots built full (towers of mixed blocks, glass and lamps: the faces a
- * busy room shows) by day and at night (the lamps' halos); a 20 x 20 field of spark wire switched every
+ * The page joins a room by itself, as the game does. Views: the lobby; the whole layout from above (the
+ * lobby, the gate and the 160 x 160 ground); the whole ground built full (towers of mixed blocks, glass and
+ * lamps: the faces a busy room shows) by day and at night (the lamps' halos); a 20 x 20 field of spark wire switched every
  * half second (a remesh every time). The builds are put into the browser's copy of the world only: the
  * test measures drawing, the server's side is the load test's. In each view the terrain settles, then the
  * camera turns slowly for 3 s while frames, draw calls and triangles are counted, with the main thread's
@@ -104,14 +104,15 @@ for (const d of devices) {
     await page.eval(`(() => { localStorage.clear(); return 0 })()`)
     await page.goto(url)
     for (let i = 0; i < 240 && !(await page.eval('!!window.__game').catch(() => false)); i++) await sleep(250)
-    // the page joins a room by itself (Plot Build)
-    for (let i = 0; i < 160 && !(await page.eval('__game.ui.playing && __game.terrain.isReady(__game.control.body.x, __game.control.body.z)').catch(() => false)); i++) await sleep(250)
-    if (!(await page.eval('__game.ui.playing'))) throw new Error('the page did not join a room')
+    // the page joins a room by itself (Build Ground; walking in the lobby made on the page meanwhile: the
+    // room's takes its place, world.local off)
+    for (let i = 0; i < 160 && !(await page.eval('__game.ui.playing && !__game.world.local && __game.network.connected && __game.terrain.isReady(__game.control.body.x, __game.control.body.z)').catch(() => false)); i++) await sleep(250)
+    if (!(await page.eval('__game.ui.playing && __game.network.connected'))) throw new Error('the page did not join a room')
     await page.eval(`(async () => {
       window.G = __game; G.quality.set('${d.preset}')
       const b = await import('${SIM}/blocks.ts'); window.B = b.B
-      window.PL = await import('${SIM}/plots.ts')
-      // no falling, no hunger in the way of the views (Plot Build is creative anyway)
+      window.GR = await import('${SIM}/ground.ts')
+      // no falling, no hunger in the way of the views (Build Ground is creative anyway)
       G.control.setFlying(true)
       return 0
     })()`)
@@ -162,42 +163,39 @@ for (const d of devices) {
     }
     const play = js => page.eval(`(() => { ${js}; return 0 })()`)
     // 1. the lobby (where the room starts)
-    await play(`const s = PL.LOBBY_SPAWN; G.control.teleport(s.x, s.y + 1, s.z); G.control.camera.rotation.set(-0.1, 0, 0, 'YXZ')`)
+    await play(`const s = GR.LOBBY_SPAWN; G.control.teleport(s.x, s.y + 1, s.z); G.control.camera.rotation.set(-0.1, 0, 0, 'YXZ')`)
     await measure('the lobby')
-    // 2. the whole layout from above: the lobby and all 8 plots
-    await play(`G.control.teleport(0.5, PL.PLOT_GROUND_Y + 40, -70.5); G.control.camera.rotation.set(-0.45, Math.PI, 0, 'YXZ')`)
-    await measure('all 8 plots from above')
-    // 3. every plot built full: towers of mixed blocks every other column (up to 20 high), glass and
-    // lamps among them; the player on their own plot. Into the browser's world copy (only the chunks it
-    // has: the ones in view; a plot out of view would not be drawn either), once the land round the
-    // player's plot is in
-    await play(`const me = G.world.plot >= 0 ? G.world.plot : 0; const h = PL.plotHome(me)
-      G.control.teleport(h.x, h.y + 6, h.z); G.control.camera.rotation.set(-0.15, 0, 0, 'YXZ')`)
+    // 2. the whole layout from above: the lobby, the gate and the ground beyond it
+    await play(`G.control.teleport(0.5, GR.GROUND_Y + 40, 10.5); G.control.camera.rotation.set(-0.45, 0, 0, 'YXZ')`)
+    await measure('the ground from above')
+    // 3. the whole ground built full: towers of mixed blocks every other column (up to 20 high), glass
+    // and lamps among them; the player just past the gate. Into the browser's world copy (only the chunks
+    // it has: the ones in view; a part out of view would not be drawn either), once the land round the
+    // gate is in
+    await play(`const h = GR.GROUND_GATE; G.control.teleport(h.x, h.y + 6, h.z); G.control.camera.rotation.set(-0.15, 0, 0, 'YXZ')`)
     await settle()
     await play(`const blocks = [B.stone_bricks, B.oak_planks, B.glass, B.bricks, B.white_wool, B.oak_log, B.cobblestone, B.sandstone]
       const lamps = [B.lantern, B.torch]
       window.__built = 0
-      for (let i = 0; i < PL.PLOT_COUNT; i++) {
-        const [ox, oz] = PL.plotOrigin(i)
-        for (let x = 2; x < PL.PLOT_SIZE - 2; x += 2) for (let z = 2; z < PL.PLOT_SIZE - 2; z += 2) {
-          const h = 3 + ((x * 7 + z * 13 + i * 5) % 18)
-          for (let y = 0; y < h; y++) G.terrain.setBlock(ox + x, PL.PLOT_GROUND_Y + 1 + y, oz + z, blocks[(x + y + z + i) % blocks.length])
-          if ((x + z) % 8 === 0) G.terrain.setBlock(ox + x, PL.PLOT_GROUND_Y + 1 + h, oz + z, lamps[(x + z) % 2])
-          window.__built += h
-        }
+      const ox = GR.GROUND_X0, oz = GR.GROUND_Z0
+      for (let x = 2; x < GR.GROUND_SIZE - 2; x += 2) for (let z = 2; z < GR.GROUND_SIZE - 2; z += 2) {
+        const h = 3 + ((x * 7 + z * 13) % 18)
+        for (let y = 0; y < h; y++) G.terrain.setBlock(ox + x, GR.GROUND_Y + 1 + y, oz + z, blocks[(x + y + z) % blocks.length])
+        if ((x + z) % 8 === 0) G.terrain.setBlock(ox + x, GR.GROUND_Y + 1 + h, oz + z, lamps[(x + z) % 2])
+        window.__built += h
       }`)
-    log(`  (${await page.eval('window.__built')} blocks put into the plots, ${await page.eval('G.terrain.world.editCount')} of them in chunks the browser has)`)
+    log(`  (${await page.eval('window.__built')} blocks put on the ground, ${await page.eval('G.terrain.world.editCount')} of them in chunks the browser has)`)
     await sleep(3000)
-    await measure('8 plots built full (day)')
+    await measure('the ground built full (day)')
     // 4. the same at night: the lamps glow (MEDIUM / HIGH: their halos)
     await play(`G.eventKnobs.force({ timeOfDay: 'night' })`)
     await sleep(6000)
-    await measure('8 plots built full (night, lamps)')
+    await measure('the ground built full (night)')
     await play(`G.eventKnobs.force(null)`)
     await sleep(3000)
-    // 5. a 20 x 20 field of spark wire on the player's plot, switched every half second (each switch
-    // remeshes the chunks under it, as the server's block changes would)
-    const f = await page.eval(`(() => { const me = G.world.plot >= 0 ? G.world.plot : 0; const [ox, oz] = PL.plotOrigin(me); return { x: ox + 20, z: oz + 20, y: PL.PLOT_GROUND_Y + 1 } })()`)
+    // 5. a 20 x 20 field of spark wire on the ground, switched every half second (each switch remeshes
+    // the chunks under it, as the server's block changes would)
+    const f = await page.eval(`({ x: -10, z: GR.GROUND_Z1 - 60, y: GR.GROUND_Y + 1 })`)
     await play(`for (let x = -2; x <= 22; x++) for (let z = -2; z <= 22; z++) for (let y = 0; y < 24; y++) G.terrain.setBlock(${f.x} + x, ${f.y} + y, ${f.z} + z, 0)
       for (let x = 0; x < 20; x++) for (let z = 0; z < 20; z++) G.terrain.setBlock(${f.x} + x, ${f.y}, ${f.z} + z, (x + z) % 7 === 3 ? B.spark_lamp : B.spark_wire_0)
       G.control.teleport(${f.x} + 10.5, ${f.y} + 4, ${f.z} + 26.5); G.control.camera.rotation.set(-0.4, 0, 0, 'YXZ')
@@ -205,12 +203,33 @@ for (const d of devices) {
       window.__flip = setInterval(() => { on = !on; for (let x = 0; x < 20; x++) for (let z = 0; z < 20; z++) if ((x + z) % 7 !== 3) G.terrain.setBlock(${f.x} + x, ${f.y}, ${f.z} + z, B.spark_wire_0 + (on ? 15 : 0)) }, 500)`)
     await measure('a 400-wire field being switched')
     await play(`clearInterval(window.__flip)`)
+    // 6. a city on the ground (the modern world, data/city.ts): 36 cars (12 blocks each) in a car park on
+    // asphalt, and 144 city things (sofas, TVs, benches, signs, hoops...) beside it
+    const c = await page.eval(`({ x: 20, z: GR.GROUND_Z1 - 110, y: GR.GROUND_Y + 1 })`)
+    await page.eval(`(async () => {
+      const S = await import('${SIM}/shapes.ts'), C = await import('${SIM}/content/index.ts')
+      const id = (name, facing = 0) => C.BLOCK_DATA.find(b => b && b.name === name && (b.shape?.facing ?? 0) === facing && (b.model?.part ?? 0) === 0)?.id ?? C.BLOCK_DATA.find(b => b && b.name === name).id
+      const T = G.terrain, x0 = ${c.x}, z0 = ${c.z}, y0 = ${c.y}
+      for (let x = -2; x < 46; x++) for (let z = -2; z < 32; z++) { T.setBlock(x0 + x, y0 - 1, z0 + z, id('asphalt')); for (let y = 0; y < 22; y++) T.setBlock(x0 + x, y0 + y, z0 + z, 0) }
+      const cars = ['red', 'blue', 'white', 'black', 'silver', 'green', 'taxi', 'police'], parts = []
+      for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+        const first = id(cars[(i + j) % cars.length] + '_car', (i + j) % 4), x = x0 + i * 3 + 1, z = z0 + j * 5 + 2
+        T.setBlock(x, y0, z, first); S.modelParts(first, x, y0, z, parts)
+        for (let k = 0; k < parts.length; k += 4) T.setBlock(parts[k], parts[k + 1], parts[k + 2], parts[k + 3])
+      }
+      const things = ['bench', 'fire_hydrant', 'trash_bin', 'traffic_cone', 'grey_sofa', 'blue_sofa', 'television', 'computer', 'fridge', 'kitchen_counter', 'stove', 'toilet', 'swing', 'slide', 'fountain', 'football_goal', 'basketball_hoop', 'flower_box', 'traffic_light', 'stop_sign', 'air_conditioner', 'washing_machine', 'wardrobe', 'road_barrier']
+      for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) T.setBlock(x0 + 21 + i * 2, y0, z0 + j * 2, id(things[(i * 12 + j) % things.length], (i + j) % 4))
+      G.control.teleport(x0 + 22, y0 + 12, z0 + 44); G.control.camera.rotation.set(-0.4, 0, 0, 'YXZ')
+      return 0
+    })()`)
+    await sleep(3000)
+    await measure('a city: 36 cars, 144 things')
   } finally {
     await page.close()
   }
 }
 stopAll()
 
-console.log('\n== Performance test (Plot Build room; phone: LOW, CPU 4x slower) ==')
+console.log('\n== Performance test (Build Ground room; phone: LOW, CPU 4x slower) ==')
 for (const r of rows) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.device.padEnd(13)} ${r.name.padEnd(34)} ${String(r.fps).padStart(4)} fps (95 %: ${String(r.p95).padStart(3)})  ${String(r.calls).padStart(4)} calls  ${String(Math.round(r.tris / 1000)).padStart(4)}k tris  ${String(r.work).padStart(4)} ms work  long ${r.longest ? String(r.longest).padStart(3) + ' ms' : ' none '}   [${r.budget}]`)
 process.exit(rows.length && rows.every(r => r.ok) ? 0 : 1)
