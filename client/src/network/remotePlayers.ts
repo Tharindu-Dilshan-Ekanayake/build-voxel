@@ -8,6 +8,7 @@ import NameTags from './nameTags'
 import { addHeldLight, heldGlow } from '../voxel/heldLight'
 import { Track, type Pose } from './interp'
 import { frameNow, isMobile, uploadFirst } from '../utils'
+import { ROOM_SEATS } from '../../../server/src/sim/ground.ts'
 
 // Rendering for other players.
 //  - Everybody: 2 instanced meshes (body + head) = 2 draw calls, always.
@@ -29,8 +30,11 @@ const SNEAK_DROP = SHARED_EYE - SNEAK_EYE_HEIGHT
 const LOD_INTERVAL = 1000
 /** name tags: within this distance (blocks; they fade out before it, nameTags.ts) */
 const NAME_FAR = 48
-/** dressed players further than this (blocks) are posed every 4th frame only (small on screen) */
-const ANIMATE_FAR = 40
+/**
+ * dressed players further than this (blocks) are posed every 4th frame only (small on screen); LOW
+ * (phones), where all of a room's players are dressed: from nearer
+ */
+const ANIMATE_FAR = { LOW: 16, MEDIUM: 40, HIGH: 40 } as const
 /**
  * Real avatars for everyone inside the view distance, as many as the frame can carry: the count goes
  * up one a second while the drawn frame is well under the draw-call and triangle budgets (and the
@@ -40,6 +44,12 @@ const ANIMATE_FAR = 40
 const HARD_MAX = { LOW: 10, MEDIUM: 16, HIGH: 24 } as const
 const CALL_BUDGET = isMobile ? 80 : 150
 const TRI_BUDGET = { LOW: 100_000, MEDIUM: 300_000, HIGH: 300_000 } as const
+/**
+ * a player whose real avatar is still on its way (rigs are built one a second, their parts come from
+ * Boxity) is not drawn as a box for this long (ms): only their name shows. The box is the last resort,
+ * for an avatar that never came (it keeps trying: bloxity/avatar.ts retryLater)
+ */
+const BOX_AFTER_MS = 10000
 /** the tag floats this far above the eye (over the head) */
 const NAME_UP = 0.48
 
@@ -97,6 +107,8 @@ type Tracked = {
   /** the server's snapshots: drawn a little in the past, evenly between two (network/interp.ts) */
   track: Track
   seen: number
+  /** when this player was first tracked (ms): no box for them before BOX_AFTER_MS */
+  since: number
   root: THREE.Group
   avatar: RemoteAvatar | null
   dist: number
@@ -208,6 +220,9 @@ export default class RemotePlayers {
     this.selfId = selfId
     this.now = frameNow()
     this.delta = delta
+    // (a phone short of frame time: everyone every 4th frame, near ones too: quality.avatarsSlow)
+    const far = quality.avatarsSlow(this.now) ? 0 : ANIMATE_FAR[quality.get().name]
+    this.animateFar2 = far * far
     // frame-rate independent smoothing
     this.alpha = 1 - Math.exp(-delta * 12)
     this.tags.begin()
@@ -264,7 +279,7 @@ export default class RemotePlayers {
       const root = new THREE.Group()
       this.scene.add(root)
       s = {
-        x: p.x, y: p.y, z: p.z, ry: p.ry, track: new Track(this.now, p.x, p.y, p.z, p.ry), seen: 0, root, avatar: null, dist: Infinity,
+        x: p.x, y: p.y, z: p.z, ry: p.ry, track: new Track(this.now, p.x, p.y, p.z, p.ry), seen: 0, since: this.now, root, avatar: null, dist: Infinity,
         equipped: '', proportions: '', emote: '', emoteAt: 0, playerId: p.playerId || id, moving: false,
         cell: -1, name: '', glow: 0,
         pose: { speed: 0, pitch: 0, act: 0, swing: 0, crouch: 0, held: '', off: '' },
@@ -354,7 +369,7 @@ export default class RemotePlayers {
         else s.avatar.stopEmote()
       }
       s.avatar.update(this.now, s.moving)
-      const far = s.dist >= ANIMATE_FAR * ANIMATE_FAR
+      const far = s.dist >= this.animateFar2
       if (s.root.visible && (!far || (this.frame + this.index) % 4 === 0)) {
         // the head's tilt arrives 10 times a second like the position: eased, not jumping between them
         pose.pitch += ((p.rx ?? 0) - pose.pitch) * a
@@ -367,8 +382,8 @@ export default class RemotePlayers {
     }
 
     // positions are the remote camera (eye); build the body below it
-    if (s.avatar && s.avatar.model) {
-      // dressed: hide the box instance
+    if ((s.avatar && s.avatar.drawn) || this.now - s.since < BOX_AFTER_MS) {
+      // dressed (and its rig shown), or its real avatar still coming: no box
       this.body.setMatrixAt(this.index, hidden)
       this.head.setMatrixAt(this.index, hidden)
     } else {
@@ -406,6 +421,11 @@ export default class RemotePlayers {
     this.tags.add(s.cell, s.x, y, s.z)
   }
 
+  /** dressed players this far away or more (squared blocks) are posed every 4th frame (the preset's ANIMATE_FAR) */
+  private animateFar2 = ANIMATE_FAR.HIGH * ANIMATE_FAR.HIGH
+  /** how far the world is drawn (blocks; 0: the preset's distance). Build Ground: the whole layout */
+  viewRange = 0
+
   /** The nearest players inside the view distance get a real avatar, as many as the budgets allow. */
   private chooseDressed() {
     const preset = quality.get()
@@ -418,13 +438,15 @@ export default class RemotePlayers {
     const tris = this.peakTris
     this.peakCalls = this.peakTris = 0
     const triBudget = TRI_BUDGET[preset.name]
-    if (base === 0) this.dressCap = 0 // a slow phone: boxes for now (quality.dressedNow)
-    else if (calls > CALL_BUDGET * 0.92 || tris > triBudget * 0.92 || quality.fps < 45) this.dressCap = Math.max(Math.min(base, 2), this.dressCap - 1)
+    // (never fewer than a Build Ground room's other players: everyone keeps their real avatar, the user 2026-12-16)
+    const floor = Math.min(base, ROOM_SEATS - 1)
+    if (base === 0) this.dressCap = 0
+    else if (calls > CALL_BUDGET * 0.92 || tris > triBudget * 0.92 || quality.fps < 45) this.dressCap = Math.max(floor, this.dressCap - 1)
     else if (calls < CALL_BUDGET - 14 && tris < triBudget * 0.8 && quality.fps >= 55 && wearing >= this.dressCap) this.dressCap = Math.min(hard, this.dressCap + 1)
-    else if (this.dressCap === 0) this.dressCap = Math.min(base, 2)
+    else if (this.dressCap < floor) this.dressCap = floor
     const dressed = this.dressCap
-    // as far as the world is drawn (the chunks in view), not a shorter avatar range
-    const range = Math.max(preset.avatarDistance, preset.renderDistance * 16)
+    // as far as the world is drawn (the chunks in view; Build Ground: the whole layout), not a shorter avatar range
+    const range = Math.max(preset.avatarDistance, this.viewRange || preset.renderDistance * 16)
     const maxDist = range * range
     // building a rig is the costly part: at most one new avatar per second
     let built = 0

@@ -3,35 +3,43 @@ import { HOTBAR_SIZE, type InvOp } from '../../inventory'
 import { allItems, getItem, type ItemDef } from '../../items'
 import { BLOCK_DATA, ITEM_REGISTRY, WOODS } from '../../../../server/src/sim/content/index.ts'
 import { COLORS } from '../../../../server/src/sim/content/data/building.ts'
+import { CITY_ITEMS } from '../../../../server/src/sim/content/data/city.ts'
+import { GARDEN_ITEMS, HOME_ITEMS, PAINTED_ITEMS, STREET_ITEMS } from '../../../../server/src/sim/content/data/paint.ts'
 import { renderSlot } from '../hotbar'
 
-type Tab = 'natural' | 'wood' | 'colours' | 'stone' | 'decor' | 'redstone' | 'tools' | 'combat' | 'food' | 'potions' | 'misc' | 'all'
-const TABS: Tab[] = ['natural', 'wood', 'colours', 'stone', 'decor', 'redstone', 'tools', 'combat', 'food', 'potions', 'misc', 'all']
+/**
+ * The tabs of a build game (2026-12-16: "colours for every block, lots of things in the inventory"): the
+ * city, painted blocks in every colour, the home, the garden first; no tools, weapons, armour, food or
+ * potions (nothing to fight or eat on the Build Ground: those items are not listed at all)
+ */
+type Tab = 'modern' | 'paint' | 'home' | 'garden' | 'natural' | 'wood' | 'colours' | 'stone' | 'decor' | 'redstone' | 'misc' | 'all'
+const TABS: Tab[] = ['modern', 'paint', 'home', 'garden', 'natural', 'wood', 'colours', 'stone', 'decor', 'redstone', 'misc', 'all']
 const TAB_LABELS: Record<Tab, string> = {
+  modern: 'Modern City',
+  paint: 'Painted Blocks',
+  home: 'Home & Furniture',
+  garden: 'Garden',
   natural: 'Natural',
   wood: 'Wood',
   colours: 'Colours',
   stone: 'Stone & Metal',
   decor: 'Decoration',
   redstone: 'Redstone',
-  tools: 'Tools',
-  combat: 'Combat',
-  food: 'Food',
-  potions: 'Potions',
   misc: 'Misc',
   all: 'All'
 }
 /** a picture for each tab (an item of that kind; else the tab's first item) */
 const TAB_ICONS: Partial<Record<Tab, string>> = {
+  modern: 'red_car',
+  paint: 'light_blue_painted_planks',
+  home: 'blue_couch',
+  garden: 'garden_gnome',
   natural: 'grass_block',
   wood: 'oak_log',
   colours: 'magenta_glazed_terracotta',
   stone: 'stone_bricks',
   decor: 'orange_glow_lamp',
   redstone: 'piston',
-  tools: 'iron_pickaxe',
-  combat: 'iron_sword',
-  food: 'apple',
   misc: 'bone_meal',
   all: 'chest'
 }
@@ -51,18 +59,37 @@ const WOOD_IDS = WOODS.map(w => w.id)
 const NATURAL = /(^|_)ore$|grass_block|^dirt$|coarse_dirt|podzol|^sand$|red_sand$|ember_sand|gravel|^clay$|^mud$|ice$|snow|moss_block|thirsty_moss|soaked_moss|leaves$|_log$|^stone$|^basalt$|^cobblestone$|obsidian|^cactus$|pumpkin$|melon$|^reed|bedrock|^marble$|^granite$|^slate$|cinder_rock|drift_stone/
 const DECOR = /torch|lantern|^ivy$|^fern$|_painting$|^sign$|_chair$|_table$|flower_pot|^potted_|sapling|mushroom|toadstool|candle|bookshelf|_head$|_skull$|banner|^bed$|_bed$|lamp|chandelier/
 
-/** the tab an item is shown in, and its place there */
-const groupOf = (d: ItemDef): Tab => {
+/** time a frame may spend drawing the list's icons not drawn before (ms) */
+const ICON_MS = 4
+
+/** the modern world's things (data/city.ts, the street's from data/paint.ts): their own tab, in its order */
+const CITY_ORDER = new Map([...CITY_ITEMS, ...STREET_ITEMS].map((id, i) => [id, i]))
+/** data/paint.ts: the painted blocks, the home, the garden, each in its own order */
+const ORDERED: [Tab, Map<string, number>][] = [
+  ['modern', CITY_ORDER],
+  ['paint', new Map(PAINTED_ITEMS.map((id, i) => [id, i]))],
+  ['home', new Map(HOME_ITEMS.map((id, i) => [id, i]))],
+  ['garden', new Map(GARDEN_ITEMS.map((id, i) => [id, i]))]
+]
+const ORDER_OF = new Map(ORDERED)
+/** of the old game's tools, what helps building: water in, water out */
+const KEEP_TOOLS = new Set(['bucket', 'water_bucket'])
+
+/** the tab an item is shown in (null: not listed: tools, weapons, armour, food, potions) */
+const groupOf = (d: ItemDef): Tab | null => {
   const id = d.id
-  if (id.includes('potion')) return 'potions'
+  for (const [tab, order] of ORDERED) if (order.has(id)) return tab
+  if (KEEP_TOOLS.has(id)) return 'misc'
+  const block = d.block !== undefined ? BLOCK_DATA[d.block] : undefined
+  // (a block is always listed: a pumpkin is food and a block)
+  if (!block && (id.includes('potion') || d.category === 'tools' || d.category === 'combat' || d.category === 'food')) return null
   if (colourOf(id)) return 'colours'
   const wood = WOOD_IDS.find(w => id.startsWith(`${w}_`))
   // chairs and tables are furniture: the decoration tab
   if (wood && !id.endsWith('_sapling') && !id.endsWith('_leaves') && !/_chair$|_table$/.test(id)) return 'wood'
-  const block = d.block !== undefined ? BLOCK_DATA[d.block] : undefined
   if (block && (block.cross || DECOR.test(id) || (block.light && block.solid === false))) return 'decor'
   if (DECOR.test(id)) return 'decor'
-  if (d.category === 'tools' || d.category === 'combat' || d.category === 'food' || d.category === 'redstone') return d.category
+  if (d.category === 'redstone') return 'redstone'
   if (block && NATURAL.test(id)) return 'natural'
   if (d.category === 'building') return 'stone'
   return 'misc'
@@ -114,16 +141,16 @@ export default class CreativePane {
       e.preventDefault()
       if (this.inventory.cursor) this.ops({ op: 'creative', id: null })
     })
-    // icons only for the slots that come into view
+    // icons only for the slots that come into view, a few each frame (a tab's first screenful of icons
+    // not drawn yet was one long task on a slow phone)
     this.observer = new IntersectionObserver(
       entries => {
         for (const en of entries) {
           if (!en.isIntersecting) continue
-          const el = en.target as HTMLElement
-          const def = this.defOf.get(el)
-          if (def) renderSlot(el, { id: def.id, count: 1 })
-          this.observer.unobserve(el)
+          this.iconQueue.push(en.target as HTMLElement)
+          this.observer.unobserve(en.target)
         }
+        if (this.iconQueue.length && !this.iconFrame) this.iconFrame = requestAnimationFrame(this.drawIcons)
       },
       { root: this.list, rootMargin: '120px 0px' }
     )
@@ -136,12 +163,29 @@ export default class CreativePane {
   private search: HTMLInputElement
   private empty: HTMLElement
   private tabName: HTMLElement
-  private tab: Tab = 'natural'
+  private tab: Tab = 'modern'
   private tabEls = new Map<Tab, HTMLElement>()
   private slots: { el: HTMLElement; def: ItemDef; name: string; tab: Tab }[] = []
   private defOf = new WeakMap<HTMLElement, ItemDef>()
   private observer: IntersectionObserver
   private built = false
+  /** slots come into view whose icons are still to draw, and the frame that draws the next few */
+  private iconQueue: HTMLElement[] = []
+  private iconHead = 0
+  private iconFrame = 0
+  private drawIcons = () => {
+    this.iconFrame = 0
+    const q = this.iconQueue
+    // at least one a frame, more while this frame has time (an icon drawn before costs next to nothing)
+    const end = performance.now() + ICON_MS
+    do {
+      const el = q[this.iconHead++]
+      const def = this.defOf.get(el)
+      if (def) renderSlot(el, { id: def.id, count: 1 })
+    } while (this.iconHead < q.length && performance.now() < end)
+    if (this.iconHead < q.length) this.iconFrame = requestAnimationFrame(this.drawIcons)
+    else q.length = this.iconHead = 0
+  }
 
   /** the slots and tab pictures, made the first time it is shown */
   private build() {
@@ -152,10 +196,13 @@ export default class CreativePane {
       .filter(d => !ITEM_REGISTRY.get(d.id)?.hidden)
       .map((d, i) => {
         const tab = groupOf(d)
+        if (!tab) return null
         const col = tab === 'colours' ? colourOf(d.id) : null
         const wood = tab === 'wood' ? WOOD_IDS.findIndex(w => d.id.startsWith(`${w}_`)) : 0
-        return { d, tab, key: col ? col[0] * 100 + col[1] : wood * 10000 + i }
+        const own = ORDER_OF.get(tab)?.get(d.id)
+        return { d, tab, key: col ? col[0] * 100 + col[1] : own ?? wood * 10000 + i }
       })
+      .filter(e => e !== null)
       .sort((a, b) => order.get(a.tab)! - order.get(b.tab)! || a.key - b.key)
     const frag = document.createDocumentFragment()
     for (const { d, tab } of items) {

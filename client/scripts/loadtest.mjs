@@ -1,23 +1,26 @@
 #!/usr/bin/env node
 /**
- * Load test: 25 bot players in one world, then the client's fps as the 25th player.
+ * Load test: 8 bot players in one room (Build Ground: 8 a room), then the client's fps as the 8th player.
  *
  *   npm run build                      (once: the test runs server/build)
  *   npm run loadtest                   (from the project root)
- *   npm --prefix client run loadtest -- --bots 25 --seconds 60 --fps-seconds 20 --no-browser --out report.json --profile
+ *   npm --prefix client run loadtest -- --bots 8 --seconds 60 --fps-seconds 20 --no-browser --out report.json --profile
  *   (--profile also saves a CPU profile of each browser run next to the report, for Chrome DevTools)
  *
  * Everything runs on this machine and is removed afterwards:
  * - a stand-in for Boxity's token check, only for this test: bots get accounts, so the creator's
- *   invite code can make some of them members (20 public + 5 reserved seats: a full world)
+ *   invite code can make some of them members (a Build Ground room keeps no reserved seats: 8 for anyone)
  * - the game server from server/build on a free port, saving into a temp folder, with STATS_KEY set
  *   so GET /api/stats answers (CPU, memory, event loop delay, tick times)
  * - bots: bot 0 creates the world, the others join it by id (the last five with the invite code).
- *   Builders stay near the spawn, walk and mine / place; idlers stand and look around; explorers walk
- *   outwards and ask for the chunks they reach (like a client at render distance 5)
+ *   Builders walk on the ground just past the gate and mine / place there (the whole room's ground);
+ *   idlers stand and look around; explorers walk outwards and ask for the chunks they reach (like a
+ *   client at render distance 5)
  * - client fps (needs Chrome or Edge): one bot leaves, the Vite dev server and headless Chrome join as
- *   the 25th player next to the builders, turning around slowly. Desktop (HIGH) and phone (LOW, CPU
- *   4x slower). Headless Chrome is not held to 60 Hz, so fps shows how fast it could go.
+ *   the last player (the page joins the room by itself, as Build Ground does) in the lobby, the builders in view,
+ *   turning around slowly. Desktop (HIGH) and phone (LOW, CPU 4x slower). Where headless Chrome is not
+ *   held to 60 Hz, fps shows how fast it could go; where it is (a real GPU), one late frame in the run
+ *   already reads 59.9.
  */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -40,7 +43,7 @@ const opt = (name, fallback) => {
   const i = argv.indexOf(`--${name}`)
   return i >= 0 && argv[i + 1] !== undefined && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback
 }
-const BOTS = Math.max(2, Math.min(25, Number(opt('bots', 25))))
+const BOTS = Math.max(2, Math.min(25, Number(opt('bots', 8))))
 const SECONDS = Math.max(10, Number(opt('seconds', 60)))
 const FPS_SECONDS = Math.max(5, Number(opt('fps-seconds', 20)))
 const BROWSER = !argv.includes('--no-browser')
@@ -131,7 +134,7 @@ if (!existsSync(serverEntry)) {
   console.error('server/build is missing: run `npm run build` first')
   process.exit(1)
 }
-const { terrainHeight } = await import(pathToFileURL(join(SERVER_DIR, 'build', 'sim', 'worldgen.js')).href)
+const { GROUND_GATE, GROUND_Y } = await import(pathToFileURL(join(SERVER_DIR, 'build', 'sim', 'ground.js')).href)
 const { B } = await import(pathToFileURL(join(SERVER_DIR, 'build', 'sim', 'blocks.js')).href)
 
 // Boxity's token check, for this test only: "loadtest-<name>" is the account "lt_<name>"
@@ -181,7 +184,7 @@ const takeStats = async () => {
 }
 
 // ------------------------------------------------------------ 2. bots
-const TYPES = ['inv_state', 'roster', 'joined', 'sleepers', 'morning', 'pickup', 'hurt', 'explosion', 'arrow', 'chest', 'furnace_reply', 'sleep_result', 'afk_warn', 'afk_kick']
+const TYPES = ['inv_state', 'roster', 'joined', 'sleepers', 'morning', 'pickup', 'hurt', 'explosion', 'arrow', 'chest', 'furnace_reply', 'sleep_result', 'afk_warn', 'afk_kick', 'map_players']
 const bots = []
 let worldId = ''
 let phase = 'join'
@@ -235,9 +238,10 @@ for (let i = 1; i < BOTS; i++) {
 }
 log(`${bots.length}/${BOTS} bots in ${worldId}${joinErrors.length ? ` (refused: ${joinErrors.join('; ')})` : ''}`)
 
-// roles: 2 of 5 build near the spawn, 1 of 5 stands and looks around, 2 of 5 explore
-const seed = creator.room.state.seed
+// roles: 2 of 5 build on the ground past the gate, 1 of 5 stands and looks around, 2 of 5 explore
 const spawnPos = creator.welcome.spawn
+// (where the builders walk round: a little way into the ground, in view from the lobby)
+const buildAt = { x: GROUND_GATE.x, z: GROUND_GATE.z - 16 }
 const CHUNK = 16
 const VIEW = 5
 for (const b of bots) {
@@ -252,7 +256,8 @@ for (const b of bots) {
   b.cx = NaN
   b.cz = NaN
 }
-const eyeAt = (x, z) => terrainHeight(seed, Math.floor(x), Math.floor(z)) + 1 + 1.62
+// (the whole layout is flat: the ground, the lobby and the land round them)
+const eyeAt = () => GROUND_Y + 1 + 1.62
 const requestChunks = b => {
   const cx = Math.floor(b.x / CHUNK)
   const cz = Math.floor(b.z / CHUNK)
@@ -277,15 +282,15 @@ const stepBots = () => {
   for (const b of bots) {
     if (b.closed) continue
     if (b.role === 'builder') {
-      // a slow walk around the spawn; every 3 s dig the block underfoot, then fill it back with dirt
+      // a slow walk round a spot on the ground; every 3 s dig the block underfoot, then fill it back with dirt
       b.angle += 0.012
-      b.x = spawnPos.x + Math.cos(b.angle) * b.radius
-      b.z = spawnPos.z + Math.sin(b.angle) * b.radius
+      b.x = buildAt.x + Math.cos(b.angle) * b.radius
+      b.z = buildAt.z + Math.sin(b.angle) * b.radius
       b.ry = b.angle + Math.PI / 2
       if ((tick + b.i * 3) % 30 === 0) {
         const x = Math.floor(b.x)
         const z = Math.floor(b.z)
-        const y = terrainHeight(seed, x, z)
+        const y = GROUND_Y
         b.pending = { x, y, z, at: performance.now() }
         b.room.send('break', { x, y, z })
         b.dug = { x, y, z }
@@ -305,7 +310,7 @@ const stepBots = () => {
       b.ry = b.angle
       requestChunks(b)
     }
-    b.room.send('move', { x: b.x, y: eyeAt(b.x, b.z), z: b.z, ry: b.ry })
+    b.room.send('move', { x: b.x, y: eyeAt(), z: b.z, ry: b.ry })
   }
 }
 
@@ -375,7 +380,9 @@ else {
   cleanup.push(() => stop(vite))
   await waitHttp(`http://127.0.0.1:${VITE}/`, 60_000)
   // a seat for the browser: one explorer leaves (the world stays full with the browser in it)
-  const leaving = [...bots].reverse().find(b => b.role === 'explorer' && !b.closed && b.i < BOTS - INVITED)
+  // (with few bots no explorer may be outside the invited ones: then any bot but the creator)
+  const leaving =
+    [...bots].reverse().find(b => b.role === 'explorer' && !b.closed && b.i < BOTS - INVITED) ?? [...bots].reverse().find(b => !b.closed && b.i > 0)
   if (leaving) {
     leaving.closed = 1000
     await leaving.room.leave()
@@ -404,7 +411,16 @@ else {
         ready = await page.eval('!!window.__game && !!window.Legion').catch(() => false)
       }
       if (!ready) throw new Error('the game did not load')
-      const joined = await page.eval(`(async () => {
+      // Build Ground joins a room by itself as the page loads (the busiest room with a free seat: this
+      // world, one seat free). Wait for that; join by id only if it did not happen
+      let auto = false
+      for (let i = 0; i < 60 && !auto; i++) {
+        await sleep(250)
+        auto = await page.eval(`(() => { const G = window.__game; return G.ui.playing && G.network.worldId === '${worldId}' })()`).catch(() => false)
+      }
+      const joined = auto
+        ? (await page.eval(`(() => { window.__game.quality.set('${d.preset}'); return 0 })()`), 'joined')
+        : await page.eval(`(async () => {
         const G = window.__game
         Legion.SDK.auth.getToken = () => 'loadtest-viewer'
         Legion.SDK.auth.getUser = () => ({ _id: 'lt_viewer', username: 'viewer' })
@@ -437,7 +453,7 @@ else {
       }
       const m = await page.eval(`(async () => {
         const G = window.__game
-        const frames = [], calls = [], tris = []
+        const frames = [], calls = [], tris = [], texs = []
         let players = 0, last = performance.now()
         const t0 = last, ms = ${FPS_SECONDS * 1000}
         await new Promise(done => {
@@ -446,6 +462,8 @@ else {
             last = t
             calls.push(G.renderer.info.render.calls)
             tris.push(G.renderer.info.render.triangles)
+            const info = G.renderer.info
+            texs.push([info.memory.textures, info.memory.geometries, info.programs ? info.programs.length : 0])
             players = Math.max(players, G.network.remotePlayers.tracked.size)
             G.camera.rotation.y += (Math.PI * 2 * 16) / ms // one slow turn: every direction once
             if (t - t0 < ms) requestAnimationFrame(f)
@@ -454,6 +472,7 @@ else {
           requestAnimationFrame(f)
         })
         frames.shift()
+        texs.shift()
         const sorted = [...frames].sort((a, b) => a - b)
         const p = q => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))]
         const gl = G.renderer.getContext()
@@ -464,6 +483,16 @@ else {
           onePercentLowFps: 1000 / p(0.99),
           frameMs: { p50: p(0.5), p95: p(0.95), p99: p(0.99), max: sorted[sorted.length - 1] },
           longFrames: frames.filter(x => x > 50).length,
+          // when each long frame came (ms into the measurement): at the start or on a beat says more than a count
+          longFrameAt: frames.reduce((out, x, k) => (x > 50 && out.push(Math.round(frames.slice(0, k).reduce((a, b) => a + b, 0))), out), []),
+          // what was new on the GPU around each long frame: textures / geometries / shader programs
+          // (a first-sight upload or compile shows as 1 or more)
+          longFrameNew: frames.reduce((out, x, k) => {
+            if (x <= 50) return out
+            const a = texs[Math.max(k - 2, 0)], b = texs[Math.min(k + 1, texs.length - 1)]
+            out.push(\`\${b[0] - a[0]} tex / \${b[1] - a[1]} geo / \${b[2] - a[2]} prog\`)
+            return out
+          }, []),
           drawCalls: { avg: calls.reduce((a, b) => a + b, 0) / calls.length, max: Math.max(...calls) },
           triangles: { avg: tris.reduce((a, b) => a + b, 0) / tris.length, max: Math.max(...tris) },
           playersDrawn: players,
@@ -495,7 +524,7 @@ else {
       const roundValue = v => (typeof v === 'number' ? r1(v) : Array.isArray(v) ? v.map(roundValue) : v && typeof v === 'object' ? round(v) : v)
       const round = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, roundValue(v)]))
       report.client.push({ device: d.name, preset: d.preset, viewport: `${d.width}x${d.height}`, cpuSlowdown: d.mobile ? 4 : 1, terrainSettledMs, ...round(m), server: serverSummary(phase) })
-      await page.eval('__game.ui.onExit(); 0').catch(() => undefined)
+      await page.eval('__game.ui.leaveRoom(); 0').catch(() => undefined)
       await sleep(1500)
     } catch (e) {
       report.client.push({ device: d.name, error: e.message })
@@ -545,7 +574,7 @@ console.log(`bots: download ${report.bots.downloadKBs.avg} kB/s per player (max 
 if (sv.world) console.log(`world: ${sv.world.mobs} mobs, ${sv.world.items} items, ${sv.world.chunks} chunks cached, ${sv.world.edits} edited blocks`)
 for (const c of report.client) {
   if (c.profileTop) console.log(`CPU profile ${c.device} (self time, top):\n  ${c.profileTop.join('\n  ')}`)
-  if (!c.error) console.log(`client ${c.device} (${c.viewport}, ${c.preset}${c.presetAtEnd !== c.preset ? ` -> ${c.presetAtEnd}` : ''}, dpr ${c.dpr}, terrain meshed ${r1(c.terrainSettledMs / 1000)} s after landing): frame ms p50 ${c.frameMs.p50} / p95 ${c.frameMs.p95} / p99 ${c.frameMs.p99}, ${c.longFrames} frames > 50 ms, ${c.playersDrawn} other players drawn, triangles avg ${Math.round(c.triangles.avg / 1000)}k`)
+  if (!c.error) console.log(`client ${c.device} (${c.viewport}, ${c.preset}${c.presetAtEnd !== c.preset ? ` -> ${c.presetAtEnd}` : ''}, dpr ${c.dpr}, terrain meshed ${r1(c.terrainSettledMs / 1000)} s after landing): frame ms p50 ${c.frameMs.p50} / p95 ${c.frameMs.p95} / p99 ${c.frameMs.p99}, ${c.longFrames} frames > 50 ms${c.longFrames ? ` (at ${c.longFrameAt.join(', ')} ms; new on the GPU there: ${c.longFrameNew.join(', ')})` : ''}, ${c.playersDrawn} other players drawn, triangles avg ${Math.round(c.triangles.avg / 1000)}k`)
 }
 if (report.clientSkipped) console.log(`client fps: ${report.clientSkipped}`)
 console.log('')

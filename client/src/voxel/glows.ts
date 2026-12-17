@@ -53,7 +53,9 @@ const KINDS: [string, number, number, 0 | 1, [number, number, number] | null][] 
   ['floor_lamp', 13, 16, 0, [255, 214, 160]],
   ['street_lamp', 12, 20, 0, [255, 222, 170]],
   ['garden_lamp', 10, 13, 0, [255, 214, 160]],
-  ['wall_lamp', 9, 15, 0, [255, 214, 160]]
+  ['wall_lamp', 9, 15, 0, [255, 214, 160]],
+  // data/paint.ts: a neon sign glows its colour, from the wall behind it
+  ['neon_sign', 8, 18, 0, null]
 ]
 
 for (const d of BLOCK_DEFS) {

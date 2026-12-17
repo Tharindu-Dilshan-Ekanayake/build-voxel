@@ -9,25 +9,30 @@
     />
     <meta
       name="description"
-      content="MineBuild: an original voxel survival game made with Three.js + TypeScript. Build, mine and survive in your browser!"
+      content="Build A Fort: an original voxel building game made with Three.js + TypeScript. One big ground, 8 builders: build big forts together in your browser!"
     />
-    <title>MineBuild</title>
+    <title>Build A Fort</title>
     <!-- Boxity SDK: loads beside the game's own code (async: on a slow phone it took 2 s, and held the game's script back all that time). The game starts its engine meanwhile and waits for it (window.__sdkLoad) only before its first SDK call (boxity.init in src/main.ts) -->
     <script>window.__sdkLoad = new Promise(function (done) { window.__sdkLoaded = done })</script>
-    <script async src="https://sdk.bloxity.io/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
+    <!-- (fetchpriority: an async script is fetched at low priority, behind the game's own code: 2 to 2.8 s on a phone on 4G, and the way into a room waits for it) -->
+    <script async fetchpriority="high" src="https://sdk.bloxity.io/v1/legion-sdk.min.js" onload="__sdkLoaded(true)" onerror="__sdkLoaded(false)"></script>
+    <!-- the way into a room (src/network warmJoin) asks these servers first thing: their connections are opened now, while the game's code downloads. Quick Play's server; the matchmaker twice: the SDK asks it without cookies, the Colyseus client with them -->
+    <link rel="preconnect" href="https://build-a-fort.host.bloxity.io" crossorigin />
+    <link rel="preconnect" href="https://play.bloxity.io" crossorigin />
+    <link rel="preconnect" href="https://play.bloxity.io" />
     <!-- the boot screen: styled from the first byte (the game's stylesheet comes with its script), nothing unstyled shows -->
     <style>
       /* no scroll bar: the game's (hidden) page under the boot screen still takes room until its stylesheet arrives */
       html, body { margin: 0; height: 100%; background: #0d1426; overflow: hidden; }
       body:not(.ready) > :not(#boot):not(script) { visibility: hidden !important; }
       #boot {
-        position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+        position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
         color: #f2f2f2; font-family: 'Pixelify Sans', 'Trebuchet MS', Verdana, sans-serif; user-select: none; overflow: hidden;
-        background: radial-gradient(ellipse at 50% 120%, #f0a15a 0%, #b45a6e 22%, #3b3a78 48%, #141c3a 75%, #0b1022 100%);
-        transition: opacity 0.6s ease;
+        background: linear-gradient(#1d3266 0%, #3f5ba0 34%, #b8708a 66%, #f0a465 86%, #ffd08a 100%);
+        transition: opacity 0.6s ease; --p: 4%;
       }
       #boot.gone { opacity: 0; pointer-events: none; }
-      #boot .stars { position: absolute; inset: 0; background-image:
+      #boot .stars { position: absolute; inset: 0 0 45% 0; background-image:
         radial-gradient(1px 1px at 12% 18%, #fff 50%, transparent), radial-gradient(1px 1px at 72% 12%, #fff 50%, transparent),
         radial-gradient(2px 2px at 34% 30%, #fff8 50%, transparent), radial-gradient(1px 1px at 86% 34%, #fff 50%, transparent),
         radial-gradient(1px 1px at 52% 8%, #fffc 50%, transparent), radial-gradient(2px 2px at 22% 44%, #fff6 50%, transparent),
@@ -36,40 +41,86 @@
       #boot .hills { position: absolute; left: 0; right: 0; bottom: 0; height: 22vh; background:
         linear-gradient(#0000, #0000 30%, #1b2a1e 30%) , repeating-linear-gradient(90deg, #22361f 0 48px, #1d301b 48px 96px);
         clip-path: polygon(0 60%, 8% 60%, 8% 45%, 18% 45%, 18% 55%, 30% 55%, 30% 35%, 40% 35%, 40% 50%, 55% 50%, 55% 40%, 66% 40%, 66% 58%, 78% 58%, 78% 42%, 90% 42%, 90% 52%, 100% 52%, 100% 100%, 0 100%); opacity: 0.9; }
-      #boot .scene { perspective: 600px; height: 120px; display: flex; align-items: center; z-index: 1; }
-      #boot .cube { width: 72px; height: 72px; position: relative; transform-style: preserve-3d; animation: boot-spin 6s linear infinite; }
-      #boot .cube i { position: absolute; inset: 0; image-rendering: pixelated; box-shadow: inset 0 0 0 2px #0002; }
-      #boot .cube .t { transform: rotateX(90deg) translateZ(36px); background:
-        conic-gradient(from 90deg at 25% 25%, #6fbf3f 25%, #5aa833 0 50%, #7ccc48 0 75%, #63b23a 0) 0 0 / 18px 18px; }
-      #boot .cube .s { background:
-        linear-gradient(#5fae38 0 14px, #4a8a2c 14px 20px, #0000 20px), conic-gradient(from 90deg at 25% 25%, #8a5a36 25%, #7a4e2e 0 50%, #95633c 0 75%, #6e4528 0) 0 0 / 18px 18px; }
-      #boot .cube .f { transform: translateZ(36px); }
-      #boot .cube .b { transform: rotateY(180deg) translateZ(36px); }
-      #boot .cube .l { transform: rotateY(-90deg) translateZ(36px); filter: brightness(0.8); }
-      #boot .cube .r { transform: rotateY(90deg) translateZ(36px); filter: brightness(0.9); }
-      #boot h1 { margin: 0; z-index: 1; font-size: clamp(34px, 7vw, 64px); letter-spacing: 4px; color: #e8e8e8;
-        text-shadow: 3px 3px 0 #3c3c3c, 6px 6px 0 #1e1e1e, 0 0 24px #8ab4ff55; }
-      #boot .bar { z-index: 1; width: min(360px, 76vw); height: 14px; background: #1a1a1a; border: 2px solid #000; box-shadow: 0 0 0 2px #6b6b6b; position: relative; overflow: hidden; }
-      #boot .bar > div { height: 100%; width: 4%; background: linear-gradient(#8be06b, #4fa83a 60%, #3d8a2c); transition: width 0.35s ease; }
+      #boot h1 { margin: 0; z-index: 1; font-size: clamp(34px, 7vw, 64px); letter-spacing: 3px; color: #ffe08a; text-align: center;
+        text-shadow: 3px 3px 0 #8a4f16, 6px 6px 0 #3d230b, 0 0 28px #ffb85a66; }
+      #boot .bar { z-index: 1; width: min(300px, 70vw); height: 12px; background: #2a1a0e; border: 2px solid #000; box-shadow: 0 0 0 2px #8a5a36; position: relative; overflow: hidden; }
+      #boot .bar > div { height: 100%; width: 4%; background: linear-gradient(#ffe08a, #f2b544 60%, #c98a22); transition: width 0.35s ease; }
       #boot .bar::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #0000, #fff3, #0000); animation: boot-shine 1.4s linear infinite; }
-      #boot .step { z-index: 1; font-size: 15px; color: #d8d8e8; min-height: 18px; text-shadow: 1px 1px 0 #000; }
-      #boot .tip { position: absolute; bottom: 4vh; z-index: 1; font-size: 13px; color: #cfd6c8; text-shadow: 1px 1px 0 #000; padding: 0 16px; text-align: center; }
-      #boot .fail { z-index: 1; max-width: min(460px, 88vw); font-size: 14px; line-height: 1.5; color: #e4e4ee; text-shadow: 1px 1px 0 #000; }
+      #boot .step { z-index: 1; font-size: 15px; color: #fff3dc; min-height: 18px; text-shadow: 1px 1px 0 #000; }
+      /* (not the item tooltip's look: style.css .tip, which comes with the game's stylesheet) */
+      #boot .tip { position: absolute; bottom: 4vh; z-index: 1; font-size: 13px; line-height: 1.35; color: #e8eadf; text-shadow: 1px 1px 0 #000; padding: 0 16px; text-align: center;
+        max-width: none; background: none; border: 0; outline: 0; pointer-events: none; }
+      #boot .fail { z-index: 1; max-width: min(460px, 88vw); font-size: 14px; line-height: 1.5; color: #f4f0e6; text-shadow: 1px 1px 0 #000; }
       #boot .fail ul { margin: 0 0 16px; padding-left: 22px; }
-      #boot .fail button { display: block; margin: 0 auto; font: inherit; font-size: 16px; color: #fff; background: #4fa83a; border: 2px solid #000;
-        box-shadow: inset 0 -3px 0 #2d6e20, 0 0 0 2px #6b6b6b; padding: 8px 30px; cursor: pointer; }
-      @keyframes boot-spin { from { transform: rotateX(-24deg) rotateY(0deg); } to { transform: rotateX(-24deg) rotateY(360deg); } }
+      #boot .fail button { display: block; margin: 0 auto; font: inherit; font-size: 16px; color: #fff; background: #d08a2a; border: 2px solid #000;
+        box-shadow: inset 0 -3px 0 #8a5a16, 0 0 0 2px #6b4a2a; padding: 8px 30px; cursor: pointer; }
       @keyframes boot-shine { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
       @keyframes boot-twinkle { from { opacity: 0.55; } to { opacity: 1; } }
-      @media (prefers-reduced-motion: reduce) { #boot .cube, #boot .bar::after, #boot .stars { animation: none; } }
+      /* the fort that builds itself as the game loads (--p: how much is in; the enter screen, ui/enterScreen.ts,
+         shows it too: these rules stay with the page). A 16 x 10 grid of 15 px blocks: two towers, the wall, a gate.
+         Only transforms, opacity and one clip move: nothing heavy for a slow phone. */
+      .fort { position: relative; z-index: 1; width: 240px; height: 150px; margin-top: 34px; flex: none; }
+      .fort::after { content: ''; position: absolute; left: -36px; right: -36px; bottom: -12px; height: 12px;
+        background: linear-gradient(#7ccc48 0 4px, #5aa833 4px 6px, #8a5a36 6px); }
+      .fort .ghost, .fort .stone { position: absolute; inset: 0; clip-path: polygon(0 100%, 0 0, 6.25% 0, 6.25% 10%, 12.5% 10%, 12.5% 0, 18.75% 0, 18.75% 10%, 25% 10%, 25% 0, 31.25% 0, 31.25% 40%, 37.5% 40%, 37.5% 30%, 43.75% 30%, 43.75% 40%, 56.25% 40%, 56.25% 30%, 62.5% 30%, 62.5% 40%, 68.75% 40%, 68.75% 0, 75% 0, 75% 10%, 81.25% 10%, 81.25% 0, 87.5% 0, 87.5% 10%, 93.75% 10%, 93.75% 0, 100% 0, 100% 100%); }
+      .fort .ghost { background: conic-gradient(from 90deg at 1px 1px, #0000 25%, #ffffff30 0) 0 0 / 15px 15px, #10204a55; }
+      .fort .rise { position: absolute; inset: 0; clip-path: inset(calc(100% - var(--p, 4%)) 0 0 0); transition: clip-path 0.35s ease; }
+      .fort .stone, .fort .drop { background: conic-gradient(from 90deg at 2px 2px, #0000 25%, #5b5b6a 0) 0 0 / 15px 15px,
+        linear-gradient(90deg, #0000 0 33.3%, #ffffff14 0 66.6%, #0000001c 0) 0 0 / 45px 30px, linear-gradient(#ffffff10 0 50%, #0000 0) 0 0 / 90px 30px, #a9a9b6; }
+      .fort .gate { position: absolute; left: 40.625%; width: 18.75%; top: 60%; bottom: 0; border-radius: 50% 50% 0 0 / 40% 40% 0 0;
+        background: repeating-linear-gradient(90deg, #7a4b25 0 7px, #5c371a 7px 9px); box-shadow: inset 0 0 0 3px #3b2513; }
+      .fort .slit { position: absolute; top: 30%; width: 6px; height: 20px; margin-left: -3px; background: #22182c; border-radius: 3px 3px 0 0; }
+      .fort .flag { position: absolute; top: -34px; width: 3px; height: 34px; margin-left: -1.5px; background: #5a3b1e; }
+      .fort .l { left: 15.625%; }
+      .fort .r { left: 84.375%; }
+      .fort .flag::after { content: ''; position: absolute; left: 3px; top: 1px; width: 24px; height: 15px; background: #e0483f;
+        clip-path: polygon(0 0, 100% 50%, 0 100%); transform-origin: 0 50%; animation: fort-wave 1.6s ease-in-out infinite alternate; }
+      .fort .flag.r::after { background: #f2c14a; animation-delay: -0.8s; }
+      .fort .drop { position: absolute; left: 0; bottom: var(--p, 4%); width: 15px; height: 15px; opacity: 0; transition: bottom 0.35s ease; animation: fort-drop 4.8s linear infinite; }
+      @keyframes fort-wave { from { transform: scaleX(0.82) skewY(-6deg); } to { transform: scaleX(1) skewY(6deg); } }
+      @keyframes fort-drop {
+        0.00% { transform: translate(15px, -80px); opacity: 0; animation-timing-function: ease-in; }
+        3.00% { opacity: 1; }
+        11.67% { transform: translate(15px, 0); opacity: 1; }
+        16.17% { transform: translate(15px, 0); opacity: 0; }
+        16.67% { transform: translate(195px, -80px); opacity: 0; animation-timing-function: ease-in; }
+        19.67% { opacity: 1; }
+        28.33% { transform: translate(195px, 0); opacity: 1; }
+        32.83% { transform: translate(195px, 0); opacity: 0; }
+        33.33% { transform: translate(45px, -80px); opacity: 0; animation-timing-function: ease-in; }
+        36.33% { opacity: 1; }
+        45.00% { transform: translate(45px, 0); opacity: 1; }
+        49.50% { transform: translate(45px, 0); opacity: 0; }
+        50.00% { transform: translate(210px, -80px); opacity: 0; animation-timing-function: ease-in; }
+        53.00% { opacity: 1; }
+        61.67% { transform: translate(210px, 0); opacity: 1; }
+        66.17% { transform: translate(210px, 0); opacity: 0; }
+        66.67% { transform: translate(0px, -80px); opacity: 0; animation-timing-function: ease-in; }
+        69.67% { opacity: 1; }
+        78.33% { transform: translate(0px, 0); opacity: 1; }
+        82.83% { transform: translate(0px, 0); opacity: 0; }
+        83.33% { transform: translate(180px, -80px); opacity: 0; animation-timing-function: ease-in; }
+        86.33% { opacity: 1; }
+        95.00% { transform: translate(180px, 0); opacity: 1; }
+        99.50% { transform: translate(180px, 0); opacity: 0; }
+      }
+      /* a phone held sideways: little room up and down */
+      @media (max-height: 430px) {
+        #boot { gap: 10px; }
+        .fort { transform: scale(0.62); margin: -14px 0 -22px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot .bar::after, #boot .stars, .fort .flag::after { animation: none; }
+        .fort .drop { display: none; }
+      }
     </style>
   </head>
   <body>
     <div id="boot" aria-live="polite">
       <div class="stars"></div>
       <div class="hills"></div>
-      <div class="scene"><div class="cube"><i class="t"></i><i class="s f"></i><i class="s b"></i><i class="s l"></i><i class="s r"></i></div></div>
-      <h1>MINEBUILD</h1>
+      <h1>BUILD A FORT</h1>
+      <div class="fort" aria-hidden="true"><div class="ghost"></div><div class="rise"><div class="stone"></div><i class="slit l"></i><i class="slit r"></i><i class="gate"></i></div><i class="flag l"></i><i class="flag r"></i><i class="drop"></i></div>
       <div class="bar"><div></div></div>
       <div class="step">Loading...</div>
       <div class="tip"></div>
@@ -78,20 +129,17 @@
       // a tip while it loads, and the bar creeping on until the game takes it over (src/boot.ts)
       ;(function () {
         var tips = [
-          'Tip: a townsperson takes the work of a workstation near them',
-          'Tip: jade buys almost anything in a village',
-          'Tip: torches keep monsters from spawning near you',
-          'Tip: sneak at an edge and you will not fall off',
-          'Tip: a gilded apple and a splash of Frailty can cure a hollow townsperson',
-          'Tip: sleep in a bed to skip the night and set your respawn point',
-          'Tip: an Ember Gate leads to the Cinderlands',
-          'Tip: beware the banner on a marauder\'s back',
-          'Tip: a thunderstorm is dark enough for monsters, even by day'
+          'Tip: everyone in your room builds on one big ground: team up and build a huge fort',
+          'Tip: everything you build stays with the room, there the next time you come',
+          'Tip: the inventory has every block: castle stone, painted blocks, cars, sofas and more',
+          'Tip: double-tap Jump to fly',
+          'Tip: With Friends (in the Esc menu) makes a room for you and your friends',
+          'Tip: lamps and lanterns light up your fort at night'
         ]
         var b = document.getElementById('boot')
         b.querySelector('.tip').textContent = tips[Math.floor(Math.random() * tips.length)]
         var bar = b.querySelector('.bar > div'), w = 4
-        window.__bootTimer = setInterval(function () { w += (70 - w) * 0.06; bar.style.width = w.toFixed(1) + '%' }, 120)
+        window.__bootTimer = setInterval(function () { w += (70 - w) * 0.06; bar.style.width = w.toFixed(1) + '%'; b.style.setProperty('--p', w.toFixed(1) + '%') }, 120)
         // the game cannot start: say why and what to try, instead of a bar that never fills (src/boot.ts
         // calls it when 3D graphics fail; below, a browser too old to read the game's code). Plain old
         // JavaScript on purpose: it has to run in any browser.
@@ -101,7 +149,7 @@
           clearInterval(window.__bootTimer)
           var gone = [b.querySelector('.bar'), b.querySelector('.tip')]
           for (var i = 0; i < gone.length; i++) if (gone[i]) gone[i].parentNode.removeChild(gone[i])
-          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run MineBuild.'
+          b.querySelector('.step').textContent = why === 'webgl' ? 'This browser could not start 3D graphics (WebGL).' : 'This browser is too old to run Build A Fort.'
           var help = why === 'webgl'
             ? ['Turn on hardware acceleration in the browser settings', 'Update the browser (Chrome, Edge, Safari or Firefox)', 'Close other tabs and apps, then reload', 'Or try another browser or device']
             : ['Update the browser to its newest version', 'Or open the game in Chrome, Edge, Safari or Firefox', 'On a phone or tablet: update the system (iOS 15 or newer, a recent Android)']
@@ -122,11 +170,10 @@
       })()
     </script>
     <script type="module" src="./src/main.ts"></script>
-    <div class="menu start">
-      <div class="title-logo">
-        <h1 class="logo" data-text="MINEBUILD">MINEBUILD</h1>
-        <div class="tagline">Villages, trading &amp; raids!</div>
-      </div>
+    <!-- the pause menu (Esc): no title page, the game loads straight into a room's lobby (ui/index.ts) -->
+    <div class="menu hidden">
+      <div class="menu-title">PAUSED</div>
+      <div id="menu-room" class="menu-room"></div>
       <div id="player-badge" class="player-badge hidden">
         <img id="player-pfp" class="player-pfp" alt="" />
         <span id="player-initial" class="player-pfp player-initial hidden"></span>
@@ -134,164 +181,16 @@
         <span class="player-guest">Guest</span>
         <span id="player-gems" class="player-gems hidden"></span>
       </div>
-      <button id="invite-friend" class="invite-pill" type="button" title="Invite a friend: you both get 10 Jade"><i class="invite-pill-icon"></i><span class="invite-pill-text">Invite a friend</span><b>+10</b></button>
-      <button id="quick-join" class="button" title="Jump into the busiest world of this mode"><span class="quick-name">Quick Join</span><span class="quick-sub">Jump into the busiest world</span></button>
-      <button id="multiplayer" class="button">Multiplayer</button>
-      <button id="play" class="button">Single Player</button>
-      <button id="private-server" class="button">Private Server</button>
-      <div id="server-address" class="server-address hidden"></div>
-      <button id="save" class="button hidden">Save and Exit</button>
-      <div class="menu-row">
+      <button id="play" class="button">Resume</button>
+      <div class="menu-row play-row">
+        <button id="play-public" class="button hidden" title="Back to a public room with other builders: up to 8 a room, all on one big ground">Public Room</button>
+        <button id="play-friends" class="button" title="Your own private room with your friends (up to 8): invite them from your Boxity friends, or send its code">With Friends</button>
+      </div>
+      <div class="menu-row options-row">
         <button id="setting" class="button">Options...</button>
-        <button id="feature" class="button">Guide</button>
-        <button id="feats" class="button" title="The milestones you have reached">Achievements</button>
-        <button id="invite-btn" class="button" title="Invite a friend: you both get 10 Jade">Invite</button>
       </div>
-      <button id="exit" class="button">Exit</button>
       <div id="online-count" class="online-count hidden"><i></i><span></span></div>
-      <div class="menu-foot"><span>Update 10: Villages &amp; Raids</span><span>An original voxel survival game</span></div>
     </div>
 
-    <div class="features hidden" role="dialog" aria-modal="true" aria-labelledby="guide-title">
-      <div class="guide-panel">
-        <div class="guide-head">
-          <div id="guide-title" class="guide-title">Guide</div>
-          <button id="guide-close" class="guide-x" type="button" aria-label="Close the guide">&#10005;</button>
-        </div>
-        <div class="guide-body">
-          <p class="guide-note">Default keys shown: change them in Options &rsaquo; Key Binds.</p>
-          <section class="guide-card">
-            <h3>Moving</h3>
-            <dl>
-              <dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Walk (arrow keys too)</dd>
-              <dt><kbd>Space</kbd></dt><dd>Jump, swim up</dd>
-              <dt><kbd>Shift</kbd></dt><dd>Sprint (or double-tap <kbd>W</kbd>)</dd>
-              <dt><kbd>C</kbd></dt><dd>Sneak: you never fall off an edge</dd>
-            </dl>
-          </section>
-          <section class="guide-card">
-            <h3>Doing things</h3>
-            <dl>
-              <dt><kbd>Left click</kbd></dt><dd>Hold to mine, click to attack</dd>
-              <dt><kbd>Right click</kbd></dt><dd>Place, eat, use, open a chest or table</dd>
-              <dt><kbd>1</kbd>&ndash;<kbd>9</kbd> / wheel</dt><dd>Pick a hotbar slot</dd>
-              <dt><kbd>E</kbd></dt><dd>Inventory and crafting</dd>
-              <dt><kbd>X</kbd></dt><dd>Swap hands (shield, torch, arrows)</dd>
-              <dt><kbd>R</kbd></dt><dd>Trade with a trader beside you</dd>
-            </dl>
-          </section>
-          <section class="guide-card">
-            <h3>Map and menus</h3>
-            <dl>
-              <dt><kbd>M</kbd></dt><dd>World map</dd>
-              <dt><kbd>B</kbd></dt><dd>Waypoint here</dd>
-              <dt><kbd>N</kbd></dt><dd>Minimap on / off</dd>
-              <dt><kbd>T</kbd></dt><dd>Chat (multiplayer)</dd>
-              <dt><kbd>F</kbd></dt><dd>Full screen</dd>
-              <dt><kbd>Esc</kbd></dt><dd>Pause menu</dd>
-            </dl>
-          </section>
-          <section class="guide-card">
-            <h3>Touch screens</h3>
-            <dl>
-              <dt>Left stick</dt><dd>Walk (push twice to sprint)</dd>
-              <dt>Drag the screen</dt><dd>Look around</dd>
-              <dt>Attack</dt><dd>Hold to mine, tap to hit</dd>
-              <dt>Use</dt><dd>Place, eat, open</dd>
-              <dt>Jump / Sneak</dt><dd>Jump, swim, sneak</dd>
-              <dt>Fly</dt><dd>Creative: take off, then Land (or double-tap Jump)</dd>
-              <dt>Moon / Sun</dt><dd>Creative: bring the night (your lights shine) or the morning</dd>
-              <dt>Trade</dt><dd>Shows beside a trader: tap it to trade</dd>
-              <dt>Bag</dt><dd>Inventory and crafting</dd>
-            </dl>
-          </section>
-          <section class="guide-card">
-            <h3>Surviving</h3>
-            <ul>
-              <li>Punch a tree for wood, then make a crafting table and tools.</li>
-              <li>Monsters come out at night and in the dark. Torches stop them spawning nearby.</li>
-              <li>Where you come into a world or respawn is safe: monsters nearby vanish, none spawn close, and none come for you until you walk off.</li>
-              <li>Zombies swim and spiders climb walls: light up your base.</li>
-              <li>Right-click a bed to set your respawn point, and sleep through the night.</li>
-              <li>A hoe turns grass into farmland. Plant seeds; bone meal makes them grow.</li>
-              <li>In multiplayer you can hit other players with a bare hand or anything you hold. Tools hit harder, swords and axes hardest. A hurt player flashes red and is knocked back.</li>
-              <li><b>Peaceful</b> (pick it when you create a Survival world; it cannot be changed later): no monsters, no raids, players cannot hurt each other, hunger stays full and health comes back. The Void Wyrm still fights, and some monster drops cannot be found. In multiplayer only the world's creator picks it; Browse Worlds shows each world's difficulty.</li>
-              <li>Spilled water? Smelt a moss block into <b>Thirsty Moss</b> and put it by the water you poured: it drinks it up (never the sea). Squeeze it into an empty bucket, or dry it by lava, a campfire or in a furnace, to use it again.</li>
-            </ul>
-          </section>
-          <section class="guide-card">
-            <h3>Far realms and gems <small>(new!)</small></h3>
-            <ul>
-              <li><b>Cinderlands:</b> craft an Ember Gate (obsidian, glimmer dust, a ruby) and right-click it. Deep in its rock lies <b>cinderinum</b>, a black-orange gem (mine it with a diamond pickaxe). Cinderinum tools last the longest, and its armour is the strongest; a full set means fire and lava cannot hurt you.</li>
-              <li><b>Skylands:</b> craft a Sky Gate (obsidian, feathers, a diamond) and right-click it. Green islands float over the clouds; landing on a cloud never hurts. Their pale rock holds <b>skymond</b>, a white-blue gem (an iron pickaxe mines it). Skymond tools are the fastest. With a full set of its armour you fall softly (sneak to drop fast) and can glide: jump again while falling.</li>
-              <li><b>The Drift:</b> craft a Drift Gate (obsidian, void pearls, glimmer dust). Sky islands over the void, and the Void Wyrm.</li>
-              <li>Bare dirt in the sun turns to grass, faster beside grass. In new worlds the autumn forest wears red oaks, orange maples and golden birches.</li>
-            </ul>
-          </section>
-          <section class="guide-card">
-            <h3>Taming animals</h3>
-            <ul>
-              <li><b>Wolf:</b> give it bones. It follows you and fights for you.</li>
-              <li><b>Cat:</b> give it raw chicken. Boomers stay away from cats.</li>
-              <li><b>Horse:</b> give it apples, then put a saddle on it to ride.</li>
-              <li>Right-click your pet to make it sit or follow. Feed it to heal it.</li>
-            </ul>
-          </section>
-          <section class="guide-card">
-            <h3>Creative</h3>
-            <ul>
-              <li>Every block is in the inventory (<kbd>E</kbd>), and nothing runs out.</li>
-              <li>Press <kbd>Space</kbd> twice to fly, twice again to land. On a phone, tap <b>Fly</b> (above the buttons) or double-tap Jump.</li>
-              <li><kbd>Space</kbd> goes up, <kbd>Shift</kbd> or <kbd>V</kbd> goes down; double-tap <kbd>W</kbd> to fly fast.</li>
-              <li>Press <kbd>L</kbd> (on a phone, the moon at the top) and the sky slowly turns to night and stays: lamps, lanterns and torches glow. Press again for a new morning. In multiplayer the whole world's sky changes.</li>
-              <li>In multiplayer you can hit other players for fun: they are knocked back and flash red, but nobody gets hurt.</li>
-            </ul>
-          </section>
-          <section class="guide-card">
-            <h3>One Block <small>(new!)</small></h3>
-            <ul>
-              <li>You start on a single block on a small wooden platform, in the void, with a <b>wooden pickaxe</b> in your hand. Break the block and a new one comes in its place, every time.</li>
-              <li>Build your island from what you get. Now and then the block is a <b>chest</b>: saplings, seeds, tools and rare finds. Some chests are <b>rare</b> or even <b>epic</b>, with far more inside.</li>
-              <li>Every edge is <b>safe</b>: you can walk one block out past the edge of any floor over the void without falling (faint glass tiles show where), so building outwards is easy.</li>
-              <li><b>Animals</b> come with the block now and then. The first of each kind brings its mate: feed two of a kind their food (wheat, carrots, seeds or apples) and they have a baby. A bigger island has room for more animals, and an island keeps 16 at most.</li>
-              <li>Red words over the block warn you when a <b>monster</b> is coming with the next one.</li>
-              <li>The <b>panel</b> top right shows your phase, how far into it you are and what comes next. There is no map in One Block: the void has nothing to map.</li>
-              <li>The more you break, the further the <b>phases</b> go: green meadows, underground, frozen peaks, sunken shores, blossom wilds, a marsh, a crypt, desert sands, the Cinderlands and the Drift.</li>
-              <li>Finish a phase and a <b>reward chest</b> appears beside your block, filled for the phase to come. Each phase starts with its own block, and the sky round your island takes on its colours.</li>
-              <li><kbd>J</kbd> or <b>Phases</b> on the panel shows every phase: go back to one you have reached and play it again.</li>
-              <li>One Block is played online: <b>My World</b> takes you to your own island, in a sky shared with other players, and back to it every time you come.</li>
-              <li><kbd>K</kbd> or <b>Islands</b>: invite friends onto your island as a team (up to 4), visit other islands to look round, and see the top islands. Only an island's own team can build, break or open chests there, and nobody fights in One Block.</li>
-              <li>Now and then, by day, the <b>Trader</b> lands beside your block, with <b>Trader</b> over his head: walk up to him and tap <b>Trade</b> (or press <kbd>R</kbd>) to swap dirt, stone and logs for things the void cannot give, like ice, a lava bucket and seeds. He flies on after five minutes.</li>
-              <li>A new phase brings <b>monsters</b>: build a shelter. After the Drift the <b>Void Wyrm</b> circles your island; beat it and the phases begin again.</li>
-              <li>Fall off and you come back home, a little hurt. <kbd>H</kbd> or <b>Home</b> on the panel takes you back to your block.</li>
-            </ul>
-          </section>
-          <section class="guide-card">
-            <h3>Jobs, rewards and achievements</h3>
-            <ul>
-              <li><b>Jobs:</b> a working townsperson has an errand at the top of their trade screen: bring them goods of their trade, or slay some monsters. <b>Take the job</b>, and it shows top left while you play. Hand it in to any townsperson of that profession for <b>jade</b>. One job at a time; <b>Give up</b> drops it.</li>
-              <li><b>Daily reward:</b> the first time you stand in a world each day, a gift card appears: bread, torches, jade, arrows, iron... better each day of a <b>7-day streak</b>, with a diamond on day seven. Miss a day and the week starts again.</li>
-              <li><b>Invite a friend:</b> signed in, tap <b>Invite a friend</b> on the title (or <b>Invite</b> in the pause menu) for your friend code and link. When a friend signs in and enters your code, you <b>both get 10 Jade</b> (for up to 20 friends). Got a code from a friend? Enter it in the same card, once per account. The jade lands in your inventory in Survival or One Block.</li>
-              <li><b>Achievements:</b> milestones such as your first log, a night slept through, a monster slain, 500 blocks placed or the Void Wyrm beaten. A gold banner and a chime when you reach one; the list is on the title screen. Creative counts only the exploring ones.</li>
-              <li><b>Star Fall:</b> around midnight a star streaks down and lands 40 to 90 blocks from a player, its beam seen from afar. The <b>first to reach it</b> keeps the loot: jade, a diamond and glimmer dust. It is gone by day.</li>
-            </ul>
-          </section>
-          <section class="guide-card">
-            <h3>Worlds</h3>
-            <ul>
-              <li><b>Single Player:</b> opens My World, your own worlds. Each mode has its own list: pick Survival or Creative first. They work without internet. The game saves every minute, when you leave the tab and on <b>Save and Exit</b>. Signed in, your account keeps your worlds too: sign in on a new laptop or phone and they are there (<b>In your account</b>: Play gets it). <b>Backup</b> downloads a world as a file (keep it safe, or play it on another device with <b>Import</b>).</li>
-              <li><b>Multiplayer:</b> play with others, and keep your progress in each world. Players are solid: you bump into each other instead of walking through.</li>
-              <li><b>Private Server:</b> a world only people with its address can join.</li>
-            </ul>
-          </section>
-        </div>
-        <div class="guide-foot">
-          <button id="back" class="button">Close</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="save-modal hidden">Game Saved!</div>
-    <div class="load-modal hidden">Game Loaded!</div>
   </body>
 </html>

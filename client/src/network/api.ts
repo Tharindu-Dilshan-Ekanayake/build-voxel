@@ -24,7 +24,7 @@ export const apiBase = () => (HOSTING_ID ? `https://${HOSTING_ID}.host.bloxity.i
 /** a world as everyone sees it */
 export type WorldInfo = { worldId: string; publicName: string; online: number; mode?: GameMode; difficulty?: Difficulty }
 /** a listed world's game mode (servers from before creative send none: survival) */
-export const modeOfWorld = (w: { mode?: string }): GameMode => (w.mode === 'creative' || w.mode === 'oneblock' ? w.mode : 'survival')
+export const modeOfWorld = (w: { mode?: string }): GameMode => (w.mode === 'creative' || w.mode === 'oneblock' || w.mode === 'plots' ? w.mode : 'survival')
 /** a listed world's difficulty (only Survival worlds can be Peaceful; older servers send none: normal) */
 export const difficultyOfListed = (w: { mode?: string; difficulty?: string }): Difficulty =>
   modeOfWorld(w) === 'survival' ? difficultyOf(w.difficulty) : 'normal'
@@ -133,6 +133,21 @@ export type QuickPick = { maxOnline: number; publicSeats: number; worldId?: stri
 /** the busiest active world with a free public seat (no queue), or create: a new one is needed */
 export const quickPlay = (exclude: string[] = [], mode: GameMode = 'survival') =>
   call<QuickPick>(`/api/quickplay?mode=${mode}${exclude.length ? `&exclude=${encodeURIComponent(exclude.join(','))}` : ''}`)
+
+/** Quick Play's pick asked for as the page starts (network warmJoin), its answer kept for the first Quick Play */
+let earlyPick: { at: number; mode: GameMode; pick: Promise<QuickPick> } | null = null
+const EARLY_PICK_MS = 15_000
+export const quickPlaySoon = (mode: GameMode) => {
+  const pick = quickPlay([], mode)
+  pick.catch(() => {})
+  earlyPick = { at: performance.now(), mode, pick }
+}
+/** the early pick (taken once), if it is for this mode and still fresh; null: ask now */
+export const takeQuickPlay = (mode: GameMode) => {
+  const e = earlyPick
+  earlyPick = null
+  return e && e.mode === mode && performance.now() - e.at < EARLY_PICK_MS ? e.pick : null
+}
 
 /**
  * One Block's Quick Join: the world with the player's island first (home: true): the account's (signed

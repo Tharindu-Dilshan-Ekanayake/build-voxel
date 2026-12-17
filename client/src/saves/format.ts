@@ -6,11 +6,12 @@
  */
 import { difficultyOf, type Difficulty } from '../../../server/src/sim/difficulty.ts'
 
-export type GameMode = 'survival' | 'creative' | 'oneblock'
+/** 'plots': Build Ground (server/src/sim/ground.ts; the id is the first version's), the game's one mode since 2026-12-16 */
+export type GameMode = 'survival' | 'creative' | 'oneblock' | 'plots'
 /** a saved world's game mode (anything unknown is survival) */
-export const modeOf = (w: { mode?: unknown }): GameMode => (w.mode === 'creative' || w.mode === 'oneblock' ? w.mode : 'survival')
+export const modeOf = (w: { mode?: unknown }): GameMode => (w.mode === 'creative' || w.mode === 'oneblock' || w.mode === 'plots' ? w.mode : 'survival')
 /** a game mode's name on screen */
-export const modeName = (m: GameMode) => (m === 'creative' ? 'Creative' : m === 'oneblock' ? 'One Block' : 'Survival')
+export const modeName = (m: GameMode) => (m === 'creative' ? 'Creative' : m === 'oneblock' ? 'One Block' : m === 'plots' ? 'Build Ground' : 'Survival')
 /** a saved world's difficulty (only a Survival world can be Peaceful; anything else is Normal) */
 export const difficultyOfWorld = (w: { mode?: unknown; difficulty?: unknown }): Difficulty => (modeOf(w) === 'survival' ? difficultyOf(w.difficulty) : 'normal')
 
@@ -52,7 +53,7 @@ export type WorldSave = {
   inventory: unknown
   survival: unknown
   time: number
-  /** the sky's clock when Creative's sun / moon moved it (server/src/sim/skyclock.ts; none: the plain clock) */
+  /** the sky's clock when a night slept through moved it (server/src/sim/skyclock.ts; none: the plain clock) */
   sky?: unknown
   furnaces: unknown
   chests: unknown

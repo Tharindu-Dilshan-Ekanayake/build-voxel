@@ -9,8 +9,9 @@ import {
 import { sanitizeEquipped, sanitizeProportions } from '../bloxity/equipped.ts'
 import { VoxelWorld, chunkKey, chunkOf, packChunkSet } from '../sim/voxel.ts'
 import { GameSession } from '../sim/session.ts'
-import { GEN_LATEST, GEN_VOID, findWorldSpawn, spawnSpot } from '../sim/worldgen.ts'
-import Inventory, { applyInvOp, type InvOp, type ItemStack } from '../sim/inventory.ts'
+import { GEN_GROUND, GEN_LATEST, GEN_VOID, findWorldSpawn, generateChunk, spawnSpot } from '../sim/worldgen.ts'
+import { LAYOUT_SPAN, LOBBY_SPAWN, ROOM_SEATS, STARTER_HOTBAR, chunkInLayout } from '../sim/ground.ts'
+import Inventory, { HOTBAR_SIZE, applyInvOp, type InvOp, type ItemStack } from '../sim/inventory.ts'
 import { ACT_MASK, CHUNK, EYE_HEIGHT, HEIGHT } from '../sim/constants.ts'
 import { mobFlags, mobVariant, type SimPlayer } from '../sim/mobs.ts'
 import type { FurnaceData, FurnaceSlot } from '../sim/furnace.ts'
@@ -19,9 +20,8 @@ import { DEFAULT_WORLD, getStore, newInviteCode, worldDifficultyOf, worldModeOf,
 import { StateView } from '@colyseus/schema'
 import type { ChestView } from '../sim/session.ts'
 import { isDaytime } from '../sim/time.ts'
-import { claimDaily, dailyState, dayOfStreak, rewardOf } from '../sim/daily.ts'
 import { FRIEND_ITEM } from '../sim/refer.ts'
-import { cleanSkyClock, skyGo, skyIsNight, skyPlain } from '../sim/skyclock.ts'
+import { cleanSkyClock, skyPlain } from '../sim/skyclock.ts'
 import { hostname } from 'node:os'
 import { ACTIVE_MS, AFK_MS, MAX_ONLINE, isMember, mayTakeSeat } from './seats.ts'
 import { roomStats, statsEnabled, type RoomStats } from '../api/stats.ts'
@@ -45,8 +45,6 @@ const CHUNK_BURST = 1200
 const EMOTE_ID_RE = /^[a-f0-9]{24}$/i
 /** Invite a friend: a browser asks for waiting jade this often at most */
 const REFER_GAP_MS = 3000
-/** Creative's sun / moon: the sky of a world moves this often at most (a glide takes 4-8 s) */
-const SKY_GAP_MS = 2500
 // simulation step (ms)
 const SIM_STEP = 100
 const envNumber = (name: string, fallback: number) => {
@@ -66,6 +64,13 @@ const ITEM_VIEW = 48
 const FURNACE_VIEW = 24
 /** block changes / explosions reach players this close (a client never holds chunks farther away) */
 const BLOCK_RANGE = 192
+/**
+ * Build Ground: everyone sees the whole layout ("not a big map: the players should see all the ground",
+ * 2026-12-16), so every player, every block change and every chunk's edits reach everyone in the room
+ * (8 at most): this reaches across the layout from any corner (sim/ground.ts LAYOUT_SPAN)
+ */
+const LAYOUT_VIEW = LAYOUT_SPAN + 16
+const LAYOUT_CHUNKS = Math.ceil(LAYOUT_VIEW / CHUNK)
 const ARROW_RANGE = 96
 const VIEW_TICKS = 5
 /** close codes the game uses (Colyseus keeps 4000-4003 and 4010): the client never rejoins after these */
@@ -145,9 +150,6 @@ type PlayerData = {
   waypoints: Waypoint[]
   /** the chest this player has open ("x,y,z"), null when none */
   openChest: string | null
-  /** the daily reward: a guest's one claim this visit; an account's claim under way (one at a time) */
-  dailyBusy?: boolean
-  dailyDone?: boolean
   /** Invite a friend: jade being handed out (one at a time), and when it was last asked for */
   referBusy?: boolean
   referAt?: number
@@ -227,8 +229,10 @@ const isDeadLocalOwner = (owner: string) => {
 }
 
 export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }> {
-  // ROOM SIZE (players per match). Boxity decides pods/CPU from this; never set seatCap.
-  maxClients = MAX_ONLINE
+  // ROOM SIZE (players per match). The deploy sends the same number as seatCap (.github/workflows/deploy.yml):
+  // the matchmaker fills a pod to it, then starts the next one.
+  // Build Ground (the game's one mode): ROOM_SEATS players a room, all on the one ground
+  maxClients = ROOM_SEATS
   // closed by the empty-room timer after saving (see onLeave)
   autoDispose = false
   // ~20 state patches / second
@@ -263,8 +267,6 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
 
   // persistence
   private store: Store | null = null
-  /** when the sky was last moved (Creative's sun / moon) */
-  private skyAt = 0
   private worldId = ''
   private owner = ''
   /** this room holds the world lease and may save it */
@@ -276,7 +278,15 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private meta: Pick<WorldRecord, 'publicName' | 'creator' | 'createdAt' | 'lastActiveAt' | 'inviteCode' | 'private' | 'mode' | 'difficulty'> = {}
   /** a creative world: nothing runs out or wears, no drops, monsters leave players alone */
   private get creative() {
-    return this.meta.mode === 'creative'
+    return this.meta.mode === 'creative' || this.meta.mode === 'plots'
+  }
+  /** a Build Ground world (the lobby, the gate and one ground the whole room builds on: sim/ground.ts) */
+  private get groundWorld() {
+    return this.state.gen === GEN_GROUND
+  }
+  /** the players this world seats: Build Ground's ROOM_SEATS, older worlds MAX_ONLINE */
+  private get seatCap() {
+    return this.groundWorld ? ROOM_SEATS : MAX_ONLINE
   }
   /** a One Block world (a void, every player on an island of their own: sim/oneblock.ts) */
   private get oneBlockWorld() {
@@ -361,7 +371,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private creating = false
   private viewTick = 0
   /** what the room listing shows (worldId must stay in it: joins by world id match on it) */
-  private listingMeta: { worldId: string; publicName: string; online: number; maxOnline: number; persistent: boolean } = { worldId: '', publicName: '', online: 0, maxOnline: MAX_ONLINE, persistent: false }
+  /** the room's listing (Boxity's Open Rooms leaves out a private one: server/src/legion-room-reporter.ts) */
+  private listingMeta: { worldId: string; publicName: string; online: number; maxOnline: number; persistent: boolean; private: boolean } = { worldId: '', publicName: '', online: 0, maxOnline: MAX_ONLINE, persistent: false, private: false }
   private furnacePos = new Map<string, [number, number]>()
   /** chunks edited since the last save */
   private dirtyChunks = new Set<number>()
@@ -534,6 +545,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   private pickSpawn(selfId: string) {
     // One Block: on their own island
     if (this.oneBlockWorld) return this.session.isleSpot(this.isleOwner(selfId)) ?? this.spawn
+    // Build Ground: in the lobby, a step or two apart from the others
+    if (this.groundWorld) return { x: LOBBY_SPAWN.x + Math.round((Math.random() - 0.5) * 10), y: LOBBY_SPAWN.y, z: LOBBY_SPAWN.z + Math.round((Math.random() - 0.5) * 6) }
     const others: { x: number; z: number }[] = []
     this.state.players.forEach((q, id) => {
       if (id !== selfId && !q.dead) others.push({ x: q.x, z: q.z })
@@ -657,6 +670,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const p = this.state.players.get(client.sessionId)
       if (!p || p.dead || !msg || !isInt(msg.x) || !isInt(msg.y) || !isInt(msg.z)) return
       if ((msg.x + 0.5 - p.x) ** 2 + (msg.y + 0.5 - p.y) ** 2 + (msg.z + 0.5 - p.z) ** 2 > SIGN_REACH * SIGN_REACH) return
+      // Build Ground: only the signs on the ground (anyone's)
+      if (!this.session.groundLets(msg.x, msg.z)) return
       const now = Date.now()
       if (now - (this.signAt.get(client.sessionId) ?? 0) < 250) return
       this.signAt.set(client.sessionId, now)
@@ -696,11 +711,12 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         bed: pd.bed,
         job: this.session.jobOf(client.sessionId),
         publicName: this.meta.publicName ?? this.worldId,
-        maxOnline: MAX_ONLINE,
+        maxOnline: this.seatCap,
         private: !!this.meta.private,
         ...(this.oneBlockWorld ? { isle: this.isleViewFor(client.sessionId) } : {}),
-        // the creator shares this address (W05-7KQ); nobody else is sent it
-        ...(this.meta.inviteCode && ((pd.key && pd.key === this.meta.creator) || client.sessionId === this.creatorSession)
+        // the creator shares this address (W05-7KQ), and so may the friends who came in with it (they
+        // know it already: the Invite button); nobody else is sent it
+        ...(this.meta.inviteCode && ((pd.key && pd.key === this.meta.creator) || client.sessionId === this.creatorSession || pd.invited)
           ? { invite: `${this.worldId}-${this.meta.inviteCode}` }
           : {})
       })
@@ -712,34 +728,12 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       client.send('roster', { names })
       // Boxity events: what the live events set (the browser applies the look and the player's rules)
       client.send('knobs', knobsMessage())
-      // the sky as Creative's sun / moon left it (nothing for the plain clock)
+      // the sky, where a night slept through moved it (nothing for the plain clock); day and night run on their own
       if (!skyPlain(this.session.sky)) client.send('sky', this.session.sky)
       pd.invDirty = true
       this.flushInventory(client, pd)
-      // the daily reward of an account (kept across worlds and devices): what may be claimed today
-      if (pd.key && this.store) {
-        const key = pd.key
-        void this.store
-          .loadDaily(key)
-          .then(rec => client.send('daily', { ...dailyState(rec), rec }))
-          .catch(e => console.warn('[world] daily reward of', key, 'not read:', (e as Error).message))
-      }
       // jade from Invite a friend waiting for this account
       this.giveFriendJade(client, pd)
-    },
-
-    // Creative's sun / moon: the sky glides to the night (held there) or on to the morning, for everyone here
-    sky: (client: Client, msg: { night?: unknown }) => {
-      this.active(client)
-      if (!this.creative || !msg || typeof msg.night !== 'boolean' || !this.players.has(client.sessionId)) return
-      const now = Date.now()
-      if (now - this.skyAt < SKY_GAP_MS) return
-      const t = this.session.time
-      if (msg.night === skyIsNight(this.session.sky, t)) return
-      this.skyAt = now
-      skyGo(this.session.sky, t, msg.night)
-      // (who asked: the others are told)
-      this.broadcast('sky', { ...this.session.sky, by: this.state.players.get(client.sessionId)?.username ?? '', sid: client.sessionId, night: msg.night })
     },
 
     // a friend's code was just entered (or a friend entered this player's): hand out the jade now
@@ -747,50 +741,6 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const pd = this.players.get(client.sessionId)
       if (!pd || Date.now() - (pd.referAt ?? 0) < REFER_GAP_MS) return
       this.giveFriendJade(client, pd)
-    },
-
-    // today's daily gift into the inventory (accounts: the store's record decides; guests: once a visit)
-    daily_claim: (client: Client, msg: { day?: unknown; seq?: unknown }) => {
-      this.active(client)
-      const p = this.simPlayer(client)
-      const pd = this.players.get(client.sessionId)
-      if (!p || !pd || !msg || pd.dailyBusy) return
-      const grant = (day: number, streak: number) => {
-        const left: ItemStack[] = []
-        for (const s of rewardOf(day)) {
-          const n = pd.inv.add(s.id, s.count)
-          if (n > 0) left.push({ id: s.id, count: n })
-        }
-        this.session.spill(p, left)
-        client.send('feat', { kind: 'streak', what: streak })
-        this.ack(client, pd, msg.seq)
-      }
-      if (pd.key && this.store) {
-        const key = pd.key
-        const store = this.store
-        pd.dailyBusy = true
-        void store
-          .loadDaily(key)
-          .then(async old => {
-            const rec = claimDaily(old)
-            if (!rec) return client.send('daily', { ...dailyState(old), rec: old })
-            await store.saveDaily(key, rec)
-            if (!this.players.has(client.sessionId)) return
-            grant(dayOfStreak(rec.streak), rec.streak)
-            client.send('daily', { ...dailyState(rec), rec, claimed: true })
-          })
-          .catch(e => console.warn('[world] daily reward of', key, 'not claimed:', (e as Error).message))
-          .finally(() => {
-            pd.dailyBusy = false
-          })
-        return
-      }
-      // a guest (or no store): the device's own record, its day taken at its word, once a visit
-      if (pd.dailyDone) return
-      pd.dailyDone = true
-      const day = Math.min(7, Math.max(1, Math.floor(Number(msg.day) || 1)))
-      grant(day, day)
-      client.send('daily', { claimable: false, day, streak: day, claimed: true })
     },
 
     // the player's waypoint list changed (validated; saved with their progress)
@@ -820,6 +770,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const scx = Math.floor((pd.spawn ?? this.spawn).x / CHUNK)
       const scz = Math.floor((pd.spawn ?? this.spawn).z / CHUNK)
       const parts: ChunkEdits[] = []
+      const reach = this.groundWorld ? LAYOUT_CHUNKS : CHUNK_REQUEST_RANGE
       for (let i = 0; i < n; i++) {
         const cx = flat[i * 2]
         const cz = flat[i * 2 + 1]
@@ -828,8 +779,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         const z = cz as number
         // near the player, or near their spawn (a respawn asks before its first position update)
         const near =
-          Math.max(Math.abs(x - pcx), Math.abs(z - pcz)) <= CHUNK_REQUEST_RANGE ||
-          Math.max(Math.abs(x - scx), Math.abs(z - scz)) <= CHUNK_REQUEST_RANGE
+          Math.max(Math.abs(x - pcx), Math.abs(z - pcz)) <= reach ||
+          Math.max(Math.abs(x - scx), Math.abs(z - scz)) <= reach
         if (near) parts.push({ cx: x, cz: z, packed: this.world.packChunkEdits(x, z) })
       }
       // raw bytes (no msgpack): 12 bytes per chunk + 3 per edit
@@ -1230,7 +1181,9 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       } else {
         // a brand-new world: saved straight away
         const name = typeof options.publicName === 'string' ? options.publicName.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 32) : ''
-        const mode = worldModeOf(options.createWorld ? options.mode : undefined)
+        // Build Ground is the game's one mode (the user, 2026-12-16): every new world is one, whatever was
+        // asked (its mode id is still 'plots', the first version's name)
+        const mode = worldModeOf('plots')
         // the difficulty is the creator's choice, made only here (the default world is Normal)
         const difficulty = worldDifficultyOf(mode, options.createWorld ? options.difficulty : undefined)
         this.meta = { publicName: name || id, creator: null, createdAt: Date.now(), lastActiveAt: Date.now(), inviteCode: newInviteCode(), private: !!options.createWorld && !!options.privateWorld, mode, difficulty }
@@ -1239,6 +1192,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         this.worldDirty = true
         // One Block: the void (every player's island is made as they come)
         if (this.meta.mode === 'oneblock') gen = GEN_VOID
+        // Build Ground: the lobby, the gate and the one big ground
+        if (this.meta.mode === 'plots') gen = GEN_GROUND
       }
     } catch (e) {
       if (e instanceof WorldUnavailable) throw e
@@ -1251,9 +1206,13 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     this.state.seed = seed
     this.state.gen = gen
     this.state.mode = this.creative ? 1 : gen === GEN_VOID ? 2 : 0
-    this.state.peaceful = this.meta.difficulty === 'peaceful'
-    this.world = new VoxelWorld(seed, { generate: true, maxChunks: 1024, gen: { version: gen } })
-    for (const c of chunks) this.world.setChunkEdits(c.cx, c.cz, c.packed)
+    // Build Ground: nobody can hurt anybody, no creatures come (sim/session.ts ground)
+    this.state.peaceful = this.meta.difficulty === 'peaceful' || gen === GEN_GROUND
+    // (the ground's build is the room's: saved with the world like any world's edits)
+    if (gen === GEN_GROUND) savedMobs = null
+    this.world = new VoxelWorld(seed, { generate: generateChunk, maxChunks: 1024, gen: { version: gen } })
+    // (a ground saved when it was bigger: edits now out in the sky are left out)
+    for (const c of chunks) if (gen !== GEN_GROUND || chunkInLayout(c.cx, c.cz)) this.world.setChunkEdits(c.cx, c.cz, c.packed)
     // edits reach players as 'block' messages (session onBlock) and as chunk replies, not as room state
     this.world.onEdit = (x, _y, z) => {
       this.dirtyChunks.add(chunkKey(Math.floor(x / CHUNK), Math.floor(z / CHUNK)))
@@ -1265,7 +1224,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       this.world,
       {
         // block changes only reach players near them (far chunks come with their edits later)
-        onBlock: (x, y, z, id) => this.sendNear('block', { x, y, z, id }, x, z, BLOCK_RANGE),
+        onBlock: (x, y, z, id) => this.sendNear('block', { x, y, z, id }, x, z, this.groundWorld ? LAYOUT_VIEW : BLOCK_RANGE),
         onHurt: (playerId, amount, x, z, blocked, tap) => {
           // armour / a shield may have worn: the inventory goes back with the next flush
           const pd = this.players.get(playerId)
@@ -1362,10 +1321,13 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       playerId => this.players.get(playerId)?.inv ?? null
     )
     if (time !== null) this.session.time = time
-    if (savedSky) this.session.sky = cleanSkyClock(savedSky)
+    // (a night the old sun / moon button held goes on from there and runs: day and night are automatic)
+    if (savedSky) this.session.sky = cleanSkyClock(savedSky, this.session.time)
     this.session.creative = this.creative
+    // Build Ground: only the ground changes (before the knobs: no creatures in a ground world)
+    this.session.ground = gen === GEN_GROUND
     // Peaceful: set before any mob is loaded, so saved monsters never come back
-    this.session.peaceful = this.meta.difficulty === 'peaceful'
+    this.session.peaceful = this.meta.difficulty === 'peaceful' || gen === GEN_GROUND
     // the spawn guard: a player who just (re)spawned cannot be hurt by other players for a moment
     this.session.canBeHit = id => Date.now() >= (this.players.get(id)?.protectUntil ?? 0)
     // Boxity events: the world's rules follow the knobs (rewards, spawns, crops, stars); everyone in it is told of a change
@@ -1396,7 +1358,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     }
     this.state.time = this.session.time
     // the world id in the listing: joinOrCreate({ worldId }) finds this room (filterBy), Browse lists it
-    this.listingMeta = { worldId: this.worldId, publicName: this.meta.publicName ?? this.worldId, online: 0, maxOnline: MAX_ONLINE, persistent: this.persistent }
+    this.listingMeta = { worldId: this.worldId, publicName: this.meta.publicName ?? this.worldId, online: 0, maxOnline: this.seatCap, persistent: this.persistent, private: !!this.meta.private }
     this.setMetadata({ ...this.listingMeta })
 
     if (statsEnabled) roomStats.set(this.roomId, () => this.takeStats())
@@ -1460,7 +1422,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
           ...(skyPlain(this.session.sky) ? {} : { sky: this.session.sky }),
           furnaces: this.session.furnaces.toJSON(),
           signs: this.session.signs.toJSON(),
-          mobs: this.session.sim.toJSON(),
+          mobs: this.groundWorld ? [] : this.session.sim.toJSON(),
           ...(this.session.oneBlock ? { oneblock: this.session.oneBlockJSON() } : {}),
           updatedAt: Date.now(),
           version: 2,
@@ -1750,6 +1712,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
 
   /** each player's view: nearby players, mobs, items and furnaces (their own player always) */
   private updateViews() {
+    const playerView = this.groundWorld ? LAYOUT_VIEW : PLAYER_VIEW
     for (const c of this.clients) {
       const view = c.view
       const me = this.state.players.get(c.sessionId)
@@ -1758,7 +1721,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         if (id === c.sessionId) return
         // (a visiting ghost is in no one's view)
         if (this.ghosts.has(id)) view.has(p as never) && view.remove(p as never)
-        else this.fit(view, p, p.x - me.x, p.z - me.z, PLAYER_VIEW)
+        else this.fit(view, p, p.x - me.x, p.z - me.z, playerView)
       })
       this.state.mobs.forEach(m => this.fit(view, m, m.x - me.x, m.z - me.z, MOB_VIEW))
       this.state.items.forEach(it => this.fit(view, it, it.x - me.x, it.z - me.z, ITEM_VIEW))
@@ -1861,7 +1824,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       if (this.meta.private && !member && !maker) throw new Error(`world ${this.worldId} is private: join with its server address`)
       if (maker) this.creatorSession = client.sessionId
       const now = Date.now()
-      if ((this.meta.lastActiveAt ?? now) < now - ACTIVE_MS && this.players.size === 0 && !member) {
+      if (!this.groundWorld && (this.meta.lastActiveAt ?? now) < now - ACTIVE_MS && this.players.size === 0 && !member) {
         throw new Error(`world ${this.worldId} is inactive: only its members can join`)
       }
       let waiting: Awaited<ReturnType<Store['queueActive']>> = []
@@ -1875,7 +1838,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       // players in (and joins already let in) take seats; checked after the last await, so two joins
       // at once never both take the last seat
       const waits = waiting.map(e => ({ key: e.key, member: e.member, since: e.since, offerUntil: e.offerUntil }))
-      if (!mayTakeSeat(key, member, this.players.size + this.seatsPending, waits, Date.now())) {
+      if (!mayTakeSeat(key, member, this.players.size + this.seatsPending, waits, Date.now(), this.groundWorld ? ROOM_SEATS : undefined)) {
         throw new Error(`world ${this.worldId} is full`)
       }
       this.seatsPending++
@@ -1927,6 +1890,9 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       const inv = new Inventory()
       if (rec) inv.load(rec.inventory)
       inv.infinite = this.creative
+      // Build Ground: a player with an empty hotbar (new to the room, a cleared bag, an old save with things
+      // only in the bag) starts with building blocks in it (the user, 2026-12-17: wood and the like, ready to build)
+      if (this.groundWorld && inv.slots.slice(0, HOTBAR_SIZE).every(s => !s)) STARTER_HOTBAR.forEach((id, i) => (inv.slots[i] = { id, count: 64 }))
       pd = {
         key,
         inv,
@@ -1976,7 +1942,8 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
       pd.spawn = this.pickSpawn(client.sessionId)
     }
     const p = new PlayerState()
-    let pos = livePos ?? (rec?.pos && rec.pos.y > 0 && rec.pos.y < HEIGHT ? { x: rec.pos.x, y: rec.pos.y + EYE_HEIGHT, z: rec.pos.z } : null)
+    // (Build Ground: always in the lobby first, never where they last stood)
+    let pos = livePos ?? (!this.groundWorld && rec?.pos && rec.pos.y > 0 && rec.pos.y < HEIGHT ? { x: rec.pos.x, y: rec.pos.y + EYE_HEIGHT, z: rec.pos.z } : null)
     // first time here (either mode): a spot of their own, away from the players already in
     if (!pos) {
       pd.spawn = this.pickSpawn(client.sessionId)
@@ -2010,7 +1977,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     if (key && (carried || (auth.accountId && !rec && !livePos))) void this.savePlayer(client.sessionId, pd)
     // friend-join toasts: everyone else hears who came in (players far away are not in their view)
     if (auth.username) this.broadcast('joined', { username: auth.username }, { except: client })
-    console.log(`[world] ${this.worldId}: ${client.sessionId} joined as ${auth.playerId}${rec ? ' (saved progress)' : ''} (${this.clients.length}/${MAX_ONLINE})`)
+    console.log(`[world] ${this.worldId}: ${client.sessionId} joined as ${auth.playerId}${rec ? ' (saved progress)' : ''} (${this.clients.length}/${this.seatCap})`)
   }
 
   async onLeave(client: Client) {
@@ -2040,7 +2007,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
     this.session.forget(client.sessionId)
     this.updateOnline(pd ? Date.now() : undefined)
     this.sendSleepers()
-    console.log(`[world] ${this.worldId}: ${client.sessionId} left (${this.clients.length}/${MAX_ONLINE})`)
+    console.log(`[world] ${this.worldId}: ${client.sessionId} left (${this.clients.length}/${this.seatCap})`)
 
     // autosave what changed whenever a player leaves; the last one out closes the room
     void this.saveAll(false)

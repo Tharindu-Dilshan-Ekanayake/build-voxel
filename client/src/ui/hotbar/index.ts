@@ -1,6 +1,6 @@
 import Inventory, { HOTBAR_SIZE, type InvOp } from '../../inventory'
 import { TRIM_MATERIALS } from '../../../../server/src/sim/content/data/drift.ts'
-import { actionsOfEvent } from '../../keybinds'
+import { actionsOfEvent, keyName, keybinds, type Action } from '../../keybinds'
 import { getItem } from '../../items'
 import { durabilityOf } from '../../../../server/src/sim/items.ts'
 import { isMobile } from '../../utils'
@@ -91,7 +91,17 @@ export const renderSlot = (el: HTMLElement, stack: SlotStack | null) => {
   }
 }
 
-/** The 9-slot hotbar at the bottom of the screen (Java layout). */
+/** a key's short name for a corner of a box ('' when unbound) */
+const keyLabel = (a: Action) => {
+  const code = keybinds.get(a)
+  return code ? keyName(code) : ''
+}
+
+/**
+ * The 9-slot hotbar at the bottom of the screen (Java layout). With a mouse and keys (not touch) each slot
+ * shows its key (1-9) in its corner, and a box beside the bar shows the bag and its key (E): the user,
+ * 2026-12-16. Touch hides both (style.css `body.mobile`): phones have their own bag button.
+ */
 export default class Hotbar {
   constructor(inventory: Inventory, ops: (op: InvOp) => void) {
     this.inventory = inventory
@@ -101,10 +111,27 @@ export default class Hotbar {
       const item = document.createElement('div')
       item.className = 'item'
       item.addEventListener('pointerdown', () => select(i))
+      const key = document.createElement('span')
+      key.className = 'key'
+      item.appendChild(key)
+      this.keys.push(key)
       this.items.push(item)
       this.bag.appendChild(item)
     }
+    // the bag (inventory) box, to the right of the bar
+    this.pack.className = 'pack'
+    this.pack.setAttribute('role', 'button')
+    this.pack.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="14" rx="3" /><path d="M9 7V5.5a3 3 0 0 1 6 0V7" /><rect x="8.5" y="13" width="7" height="4.5" rx="1" /></svg><span class="key"></span>'
+    this.pack.addEventListener('pointerdown', e => {
+      e.preventDefault()
+      this.onBag?.()
+    })
+    this.bag.appendChild(this.pack)
     document.body.appendChild(this.bag)
+    // the keys shown follow Options > Key Binds
+    this.showKeys()
+    keybinds.onChange(this.showKeys)
 
     inventory.onChange(this.render)
     this.render()
@@ -130,7 +157,22 @@ export default class Hotbar {
   inventory: Inventory
   bag = document.createElement('div')
   items: HTMLDivElement[] = []
+  /** each slot's key in its corner */
+  private keys: HTMLSpanElement[] = []
+  /** the bag box beside the bar (mouse and keys only) */
+  private pack = document.createElement('div')
+  /** the bag box was clicked: the inventory opens (or closes) */
+  onBag: (() => void) | null = null
   wheelGap = false
+
+  /** the slots' keys and the bag's key, as bound (when a bind changes, never per frame) */
+  private showKeys = () => {
+    for (let i = 0; i < HOTBAR_SIZE; i++) this.keys[i].textContent = keyLabel(`hotbar${i + 1}` as Action)
+    const inv = keyLabel('inventory')
+    ;(this.pack.lastElementChild as HTMLElement).textContent = inv
+    this.pack.setAttribute('aria-label', inv ? `Inventory (${inv})` : 'Inventory')
+    this.pack.title = this.pack.getAttribute('aria-label') ?? ''
+  }
 
   /** keys and wheel only act while playing (pointer locked, or mobile) */
   active = () => isMobile || !!document.pointerLockElement

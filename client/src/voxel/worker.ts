@@ -3,7 +3,8 @@
  * joins them into render regions (regions.ts) off the main thread.
  *
  * Main -> worker: init {seed, gen, version, cut, grass, lod}, centre {cx, cz},
- *   want {chunks: [{cx, cz, mesh, edits}]}, drop {keys}, edit {x, y, z, id, urgent}, grass {show}, flowers {on}, lod {chunks}
+ *   want {chunks: [{cx, cz, mesh, edits}]}, drop {keys}, edit {x, y, z, id, urgent}, grass {show}, flowers {on}, lod {chunks},
+ *   remake {cx, cz, edits} (a chunk made again in place with all its edits)
  *   (urgent: the player's own edit - remeshed first, no burst delay, its region sent at once)
  * Worker -> main: data {cx, cz, data}, mesh {cx, cz, vis} (a chunk's mesh is ready: its cave-culling
  *   table), region / patch (regions.ts)
@@ -11,7 +12,10 @@
 import { generateChunk } from '../../../server/src/sim/worldgen.ts'
 import { CHUNK_VOLUME, chunkKey, blockIndex } from '../../../server/src/sim/voxel.ts'
 import { CHUNK } from '../../../server/src/sim/constants.ts'
+import { GEN_GROUND } from '../../../server/src/sim/gens.ts'
+import { GROUND_LOOK_SEED, chunkInLayout } from '../../../server/src/sim/ground.ts'
 import { meshChunk, setCutoutTiles, setHideGrass, shapeOf } from './mesher'
+import { atlasPixels, cutoutOf, paintAllSteps } from './atlasPaint'
 import { sectionVisibility } from './sections'
 import { RegionBuilder, regionKeyOf } from './regions'
 
@@ -27,12 +31,18 @@ type Msg =
   | { type: 'edit'; x: number; y: number; z: number; id: number; urgent?: boolean }
   /** the world-entering screen is up / gone: regions go out as soon as they change (no REGION_GAP_MS) */
   | { type: 'loading'; on: boolean }
+  /** a first launch: paint the atlas's block pictures (answered with their pixels) */
+  | { type: 'atlas' }
+  /** a chunk made again with these edits (all of them): the room's builds over the lobby walked in before it was joined, or edits lost over a reconnect */
+  | { type: 'remake'; cx: number; cz: number; edits: [number, number][] }
 
 const APRON = 8
 let seed = 0
 let gen = 0
 /** world generation options: its generation version (1: worlds made before content phase 7) */
 let genOptions = { version: 1 }
+/** Build Ground: only the layout's chunks exist (main thread: voxel/index.ts) */
+let layoutOnly = false
 const data = new Map<number, Uint16Array>()
 const wanted = new Map<number, Want>()
 const meshed = new Set<number>()
@@ -106,6 +116,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
     seed = m.seed
     gen = m.gen
     genOptions = { version: m.version || 1 }
+    layoutOnly = genOptions.version === GEN_GROUND
     data.clear()
     wanted.clear()
     meshed.clear()
@@ -155,6 +166,29 @@ self.onmessage = (e: MessageEvent<Msg>) => {
     recheckFar()
   } else if (m.type === 'loading') {
     regions.eager = m.on
+  } else if (m.type === 'atlas') {
+    // the block pictures, painted here off the page's thread (atlasPaint.ts; asked for at boot, before any
+    // world: the page sends no cutout tiles while this runs, the mesher takes them from here)
+    paintAllSteps()
+    setCutoutTiles(cutoutOf(atlasPixels))
+    const px = atlasPixels.slice()
+    post({ type: 'atlas', px: px.buffer }, [px.buffer])
+  } else if (m.type === 'remake') {
+    // made now (its data goes to the game thread at once), then it and its neighbours meshed again (light
+    // and faces cross the edges): their old meshes stay on screen until then. Not made yet: made with them
+    const key = chunkKey(m.cx, m.cz)
+    const w = wanted.get(key)
+    if (w) {
+      pendingEdits.set(key, m.edits)
+      if (data.has(key)) {
+        generate(key, w)
+        for (let dz = -1; dz <= 1; dz++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const k = chunkKey(m.cx + dx, m.cz + dz)
+            if (meshed.has(k)) dirty.add(k)
+          }
+      }
+    }
   }
   schedule()
 }
@@ -193,8 +227,10 @@ const schedule = () => {
 
 const dist = (w: Want) => (w.cx - centreX) ** 2 + (w.cz - centreZ) ** 2
 
+/** a neighbour that is not part of the world (Build Ground: outside the layout, never loaded) is empty sky: ready */
 const neighboursReady = (cx: number, cz: number) => {
-  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (!data.has(chunkKey(cx + dx, cz + dz))) return false
+  for (let dz = -1; dz <= 1; dz++)
+    for (let dx = -1; dx <= 1; dx++) if (!data.has(chunkKey(cx + dx, cz + dz)) && (!layoutOnly || chunkInLayout(cx + dx, cz + dz))) return false
   return true
 }
 
@@ -214,7 +250,7 @@ const generate = (key: number, w: Want) => {
 const mesh = (key: number, w: Want) => {
   const isFar = wantsFar(key, w)
   const flowers = !isFar && wants3d(key, w)
-  const r = meshChunk(seed, w.cx, w.cz, (dx, dz) => data.get(chunkKey(w.cx + dx, w.cz + dz)), isFar, flowers)
+  const r = meshChunk(layoutOnly ? GROUND_LOOK_SEED : seed, w.cx, w.cz, (dx, dz) => data.get(chunkKey(w.cx + dx, w.cz + dz)), isFar, flowers)
   // (the game thread compares shapes by this: a circuit's colour / light change is patched in place)
   if (r.opaque) r.opaque.shape = shapeOf(r.opaque)
   if (r.water) r.water.shape = shapeOf(r.water)

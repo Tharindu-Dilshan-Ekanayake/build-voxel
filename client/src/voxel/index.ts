@@ -8,6 +8,9 @@
  * - Chunk meshes are merged into 2 x 2 chunk regions by the worker
  *   (regions.ts): one opaque (+ one water) draw call per region, frustum
  *   culled per region. This side only turns them into meshes (uploads).
+ * - Build Ground (gen GEN_GROUND): only the layout's chunks exist (sim/ground.ts chunkInLayout); the
+ *   empty sky round it is never asked for, held or meshed, so a view over the whole ground costs only
+ *   the ground's chunks.
  * - Multiplayer ("remote"): a chunk's edits come from the server first
  *   (requestEdits -> receiveEdits); only then is the chunk generated, so the
  *   join cost depends on the view distance, never on the world's age.
@@ -21,10 +24,14 @@ import { cutoutMaterial, opaqueMaterial, waterMaterial } from './material'
 import type { MeshArrays } from './mesher'
 import { SECTIONS, SectionCuller } from './sections'
 import { REGION, applyWrite, regionKeyOf, type PatchMsg, type RegionMsg, type VertexArrays } from './regions'
-import { cutoutTiles } from './atlas'
+import { atlasInWorker, cutoutTiles } from './atlas'
+import { GEN_GROUND } from '../../../server/src/sim/gens.ts'
+import { chunkInLayout } from '../../../server/src/sim/ground.ts'
 
 /** ask the server again for chunk edits that did not arrive in this time (ms) */
 const EDITS_RETRY_MS = 1500
+/** a chunk's edits coming in with more changed blocks than this: the chunk is made again with them, not edited block by block */
+const RESYNC_BLOCKS = 32
 /** a region's meshes; keys: the chunks whose meshes are in them */
 type Region = { opaque: THREE.Mesh | null; cutout: THREE.Mesh | null; water: THREE.Mesh | null; keys: number[] }
 /** region updates past the first stop once a frame has spent this long on them (ms) */
@@ -99,6 +106,36 @@ const drawSections = (m: THREE.Mesh | null, lo: number, hi: number) => {
   const bands = m.userData.bands as Int32Array
   m.visible = true
   m.geometry.setDrawRange(bands[lo], bands[hi + 1] - bands[lo])
+}
+
+/** the triangles a region mesh draws now (its draw range: cave culling leaves some sections out) */
+const drawnTriangles = (m: THREE.Mesh | null) => {
+  if (!m || !m.visible) return 0
+  const g = m.geometry
+  const n = g.drawRange.count === Infinity ? (g.index?.count ?? 0) : g.drawRange.count
+  return n / 3
+}
+/** the 8 looks round the camera the busiest view is taken over (one sum each, reused) */
+const LOOKS = 8
+const lookSums = new Float64Array(LOOKS)
+const REGION_HALF = (REGION * CHUNK) / 2
+const REGION_CORNER = REGION_HALF * Math.SQRT2
+/** where busiestView looks from (module-level, so its region callback is made once, not per call) */
+const lookFrom = { x: 0, z: 0, reach: 0 }
+const addToLooks = (region: Region, rk: number) => {
+  const t = drawnTriangles(region.opaque) + drawnTriangles(region.cutout) + drawnTriangles(region.water)
+  if (!t) return
+  const dx = (Math.floor(rk / 65536) - 32768) * REGION * CHUNK + REGION_HALF - lookFrom.x
+  const dz = ((rk % 65536) - 32768) * REGION * CHUNK + REGION_HALF - lookFrom.z
+  const d = Math.hypot(dx, dz)
+  // how wide the region looks from here (all round when the camera is in or by it)
+  const spread = d <= REGION_CORNER ? Math.PI : Math.asin(REGION_CORNER / d)
+  const a = Math.atan2(dx, dz)
+  for (let k = 0; k < LOOKS; k++) {
+    let off = Math.abs(a - (k * 2 * Math.PI) / LOOKS) % (2 * Math.PI)
+    if (off > Math.PI) off = 2 * Math.PI - off
+    if (off <= lookFrom.reach + spread) lookSums[k] += t
+  }
 }
 
 export default class VoxelTerrain {
@@ -177,20 +214,46 @@ export default class VoxelTerrain {
   newWorld(seed: number, edits: Iterable<[string, number]> = [], remote = false, version = 1) {
     this.clearMeshes()
     this.gen++
+    this.layoutOnly = version === GEN_GROUND
     this.world = new VoxelWorld(seed, { gen: { version } })
     this.world.loadEdits(edits)
     this.remote = remote
     this.known.clear()
     this.asked.clear()
     this.requested.clear()
-    this.worker.postMessage({ type: 'init', seed, gen: this.gen, version, cut: cutoutTiles(), grass: this.showGrass, flowers: this.flowers3d, lod: this.lodChunks })
+    // (the worker painting the atlas: it has the cutout tiles itself, by the time it reads this)
+    const cut = atlasInWorker() ? undefined : cutoutTiles()
+    this.worker.postMessage({ type: 'init', seed, gen: this.gen, version, cut, grass: this.showGrass, flowers: this.flowers3d, lod: this.lodChunks })
     this.centreX = this.centreZ = NaN
     this.active = true
+  }
+
+  /** Build Ground: only the layout's chunks are part of the world (the rest is empty sky, never loaded) */
+  private layoutOnly = false
+  /** is chunk (cx, cz) part of the world at all? */
+  private exists(cx: number, cz: number) {
+    return !this.layoutOnly || chunkInLayout(cx, cz)
+  }
+
+  /**
+   * Build Ground: the lobby walked in before the room was joined (newWorld made it on this device, with no
+   * edits) becomes the room's. Its land does not depend on the seed (sim/ground.ts generateGround), so
+   * every chunk made here is the room's as generated: the land stays on screen, each chunk in use asks the
+   * server for its edits and they go in as they come (applyResync: a few blocks as live edits, a build
+   * made again in place). seed: the room's (the weather's).
+   */
+  goRemote(seed: number) {
+    if (!this.active || this.remote) return
+    this.world.seed = seed
+    this.remote = true
+    for (const key of this.requested.keys()) this.known.add(key)
+    this.resync()
   }
 
   /** Back to the menu: forget everything. */
   stop() {
     this.active = false
+    this.layoutOnly = false
     this.clearMeshes()
     this.requested.clear()
     this.remote = false
@@ -260,7 +323,7 @@ export default class VoxelTerrain {
   isReady(x: number, z: number) {
     const cx = Math.floor(x / CHUNK)
     const cz = Math.floor(z / CHUNK)
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (!this.world.hasChunk(cx + dx, cz + dz)) return false
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (this.exists(cx + dx, cz + dz) && !this.world.hasChunk(cx + dx, cz + dz)) return false
     return true
   }
 
@@ -380,9 +443,11 @@ export default class VoxelTerrain {
   }
 
   /**
-   * A chunk's edits again after a reconnect: each block that changed meanwhile goes in as a live edit
-   * would (the worker remeshes only what it touches). An edit gone (never, unless the server lost it):
-   * the chunk is made again from the server's list.
+   * A chunk's edits again after a reconnect (or for the first time: the lobby walked in before the room
+   * was in, goRemote): a few blocks that changed go in as live edits would (the worker remeshes only what
+   * they touch). Many (a build the chunk did not have) or an edit gone (never, unless the server lost it):
+   * the chunk is made again in place from the server's list, its old mesh on screen until the new one is
+   * in (no hole in the land). Not made yet: made with them.
    */
   private applyResync(cx: number, cz: number, key: number, packed: Uint8Array) {
     const old = this.world.chunkEdits.get(key)
@@ -398,16 +463,22 @@ export default class VoxelTerrain {
       } else o += 3
       fresh.set(i, id)
     }
-    let lost = false
-    if (old) for (const i of old.keys()) if (!fresh.has(i)) lost = true
-    if (lost || !this.world.chunks.has(key)) {
-      // made again: its edits replaced, the chunk forgotten and asked for anew
+    if (!this.world.chunks.has(key)) {
+      // not made yet: forgotten and asked for anew, with its edits
       this.world.setChunkEdits(cx, cz, packed)
       this.requested.delete(key)
-      this.world.removeChunk(cx, cz)
       this.disposeMesh(key)
       this.worker.postMessage({ type: 'drop', keys: [key] })
       this.areaDirty = true
+      return
+    }
+    let lost = false
+    if (old) for (const i of old.keys()) if (!fresh.has(i)) lost = true
+    let changed = 0
+    for (const [i, id] of fresh) if (old?.get(i) !== id) changed++
+    if (lost || changed > RESYNC_BLOCKS) {
+      this.world.setChunkEdits(cx, cz, packed)
+      this.worker.postMessage({ type: 'remake', cx, cz, edits: this.world.editsOf(cx, cz) })
       return
     }
     for (const [i, id] of fresh) {
@@ -451,8 +522,8 @@ export default class VoxelTerrain {
   /**
    * The land round (x, z), for the world-entering screen: of the chunks out to `r` from the one at
    * (x, z), how many are drawn (meshed, and that mesh in its region's meshes here; or nothing to draw),
-   * and of those out to r + 1.5 (what their meshes are made from), how many are made. Fills and returns
-   * a reused object.
+   * and of those out to r + 1.5 (what their meshes are made from), how many are made (chunks that are not
+   * part of the world, Build Ground's empty sky, are not counted). Fills and returns a reused object.
    */
   landAround(x: number, z: number, r: number) {
     const s = this.land
@@ -464,7 +535,7 @@ export default class VoxelTerrain {
     for (let dz = -span; dz <= span; dz++)
       for (let dx = -span; dx <= span; dx++) {
         const d2 = dx * dx + dz * dz
-        if (d2 > rm * rm) continue
+        if (d2 > rm * rm || !this.exists(cx + dx, cz + dz)) continue
         const key = chunkKey(cx + dx, cz + dz)
         s.madeAll++
         if (this.world.chunks.has(key)) s.made++
@@ -504,7 +575,7 @@ export default class VoxelTerrain {
     for (let dz = -span; dz <= span; dz++)
       for (let dx = -span; dx <= span; dx++) {
         const d2 = dx * dx + dz * dz
-        if (d2 > dataR2) continue
+        if (d2 > dataR2 || !this.exists(cx + dx, cz + dz)) continue
         const key = chunkKey(cx + dx, cz + dz)
         const mesh = d2 <= meshR2
         const prev = this.requested.get(key)
@@ -555,8 +626,21 @@ export default class VoxelTerrain {
     if (want.length) this.worker.postMessage({ type: 'want', chunks: want })
   }
 
-  private onWorker = (e: MessageEvent<DataMsg | MeshMsg | RegionMsg | PatchMsg>) => {
+  /** a first launch: the atlas's block pictures painted by the worker (atlas.ts paintAtlasIdle); their pixels */
+  paintAtlas = () =>
+    new Promise<ArrayBuffer | null>(resolve => {
+      this.atlasWaiter = resolve
+      this.worker.postMessage({ type: 'atlas' })
+    })
+  private atlasWaiter: ((px: ArrayBuffer | null) => void) | null = null
+
+  private onWorker = (e: MessageEvent<DataMsg | MeshMsg | RegionMsg | PatchMsg | { type: 'atlas'; px: ArrayBuffer }>) => {
     const m = e.data
+    if (m.type === 'atlas') {
+      this.atlasWaiter?.(m.px)
+      this.atlasWaiter = null
+      return
+    }
     if (m.gen !== this.gen) return
     if (m.type === 'region' || m.type === 'patch') {
       const q = this.regionQueue
@@ -717,6 +801,24 @@ export default class VoxelTerrain {
       drawSections(region.cutout, lo, hi)
       drawSections(region.water, lo, hi)
     })
+  }
+
+  /**
+   * The triangles of the busiest way the camera could turn from (x, z): 8 looks round, each its
+   * horizontal field of view (halfFov, radians) widened by half the step between looks, so whatever
+   * the turn, no view holds more. A region round the camera counts in every look. The triangle guard
+   * (main.ts) keeps this within the budget, not only the view of the moment: a turn towards a busy
+   * build never draws past it. Called a few times a second (no allocation).
+   */
+  busiestView(x: number, z: number, halfFov: number) {
+    lookSums.fill(0)
+    lookFrom.x = x
+    lookFrom.z = z
+    lookFrom.reach = Math.min(Math.PI, halfFov + Math.PI / LOOKS)
+    this.regions.forEach(addToLooks)
+    let most = 0
+    for (let k = 0; k < LOOKS; k++) if (lookSums[k] > most) most = lookSums[k]
+    return most
   }
 
   /** a chunk lost its mesh (the worker hears it too, and updates its region) */

@@ -5,11 +5,11 @@
  * single player.
  */
 import { BALANCE } from './content/data/balance.ts'
+import { removalResult } from './removal.ts'
 import {
   B,
   BLOCK_DEFS,
   BLOCK_LIMIT,
-  BREAKS_INTO,
   GROW,
   HARDENS,
   MERGE,
@@ -56,7 +56,7 @@ import {
   containerSize,
   canBoneMeal
 } from './blocks.ts'
-import { BIG_PART, DIRS, bigPaintingParts, isSign } from './shapes.ts'
+import { BIG_PART, DIRS, MODEL_PART, bigPaintingParts, isSign, modelParts } from './shapes.ts'
 import { SignStore, cleanSign } from './signs.ts'
 import { DIR6 } from './circuits.ts'
 import { EFFECT_REGISTRY, FLOWERS, ITEM_REGISTRY, MOB_DATA, WOODS, rollLoot } from './content/index.ts'
@@ -93,7 +93,8 @@ import { BEACON_BASE, BEACON_EFFECTS, BEACON_NEEDS } from './content/data/drift.
 import { isRail, shapeRail } from './rails.ts'
 import { findRecipe } from './crafting.ts'
 import { EYE_HEIGHT } from './constants.ts'
-import { BIOME, GEN_VOID, biomeAt, findSpawn, findWorldSpawn, structureLootAt, villageAt } from './worldgen.ts'
+import { BIOME, biomeAt, findSpawn, findWorldSpawn, isMadeWorld, structureLootAt, villageAt } from './worldgen.ts'
+import { inGround } from './ground.ts'
 import { VILLAGE_RADIUS } from './villages.ts'
 import { PROFESSIONS, nextLevelXp, offersOf, tradeDone, tradeList, tradePrice, type Offer } from './townsfolk.ts'
 import { LEVEL_XP } from './content/data/townsfolk.ts'
@@ -119,7 +120,7 @@ import { cleanJob, jobOffer, type Job, type JobView } from './jobs.ts'
 import { KNOB_DEFAULTS, cleanKnobs, knobNumber, rewardAmount, type KnobValues } from './knobs.ts'
 import { weatherAt, type Weather } from './weather.ts'
 import { chunkOf, editKey, parseEditKey } from './voxel.ts'
-import { WaterFlow, isWater, waterWants } from './water.ts'
+import { WaterFlow, isWater } from './water.ts'
 import { DRY_SECONDS, heatNear, isHeat, soakCells } from './soak.ts'
 import { CHEST_ROLLS, ISLE_ANIMALS, ISLE_CROWDED_EVERY, ISLE_FULL_EVERY, ISLE_KEEP, ISLE_MONSTERS, ISLE_ZONE, ISLE_ROOM_PER, ISLE_ROOM_RADIUS, ISLE_Y, OneBlock, PLATFORM_RADIUS, REWARD_CELLS, SKYFARER_FIRST, SKYFARER_GAP, SKYFARER_GAP_EXTRA, SKYFARER_STAYS, WYRM_STAGE, isIsleCell, islandView, isleStand, skyfarerWares, type Island, type IslandView, type IsleNews } from './oneblock.ts'
 
@@ -171,6 +172,15 @@ const STAR_OPEN = MIDNIGHT - 40
 const STAR_CLOSE = Math.min(MIDNIGHT + 100, DAY_LENGTH)
 const GRASS_REACH = 24
 const GRASS_SELF_ODDS = 6
+/**
+ * Dirt left under the open sky (put down, or what was on it taken away) greens soon after (the user,
+ * 2026-12-17: "dirt in the sunlight grows grass on top"): GREEN_MIN s plus up to GREEN_MORE s by day; by
+ * night one look in GREEN_NIGHT_ODDS greens it (moonlight: a minute or so). At most GREEN_MAX wait at once
+ */
+const GREEN_MIN = 6
+const GREEN_MORE = 10
+const GREEN_NIGHT_ODDS = 3
+const GREEN_MAX = 4096
 /** biomes where bare dirt greens on its own (the Skylands count as meadow) */
 const GRASSY = new Set<number>([BIOME.plains, BIOME.forest, BIOME.mountains, BIOME.meadow, BIOME.marsh, BIOME.autumn_forest, BIOME.redwood_grove])
 
@@ -247,17 +257,8 @@ const MAX_REACH = 7
 const BEACON_BLOCK = new Uint8Array(BLOCK_LIMIT)
 for (const d of BLOCK_DEFS) if (d && (BEACON_BASE as readonly string[]).includes(d.name)) BEACON_BLOCK[d.id] = 1
 
-/**
- * what a removed block becomes: what it breaks into (ice: water), else what the water around would
- * make of an empty cell there (water.ts: falling from above, flowing in from the side, a source between
- * two sources), else air. The same answer in the browser (it shows the break at once) and the sim.
- */
-export const removalResult = (w: { getBlock(x: number, y: number, z: number): number }, x: number, y: number, z: number) => {
-  const into = BREAKS_INTO[w.getBlock(x, y, z)]
-  if (into >= 0) return into
-  const empty = { getBlock: (bx: number, by: number, bz: number) => (bx === x && by === y && bz === z ? B.air : w.getBlock(bx, by, bz)) }
-  return waterWants(empty, x, y, z)
-}
+// (what a removed block becomes: removal.ts, so the browser need not load the session for it)
+export { removalResult }
 
 export class GameSession {
   constructor(world: SessionWorld, events: SessionEvents, inventories: InventoryLookup, random: () => number = Math.random) {
@@ -373,7 +374,7 @@ export class GameSession {
   signs = new SignStore()
   /** a creative world: broken blocks drop nothing and give no experience (the inventories are `infinite`) */
   creative = false
-  /** the sky's clock (skyclock.ts): Creative's sun / moon moves it; day and night go by it, not by `time` */
+  /** the sky's clock (skyclock.ts): day and night go by it, not by `time` (they come round on their own) */
   sky: SkyClock = newSkyClock()
   /** the part of the day the world is in (the sky's time) */
   get skyTime() {
@@ -401,11 +402,12 @@ export class GameSession {
     const monsters = knobNumber(this.knobs, 'monsterSpawns')
     const hostile = Math.round(c.maxHostile * monsters)
     const passive = Math.round(c.maxPassive * knobNumber(this.knobs, 'animalSpawns'))
-    this.sim.options.maxHostile = hostile
-    this.sim.options.maxPassive = passive
+    // Build Ground: no creatures at all (they would wander about the builds and the lobby)
+    this.sim.options.maxHostile = this.ground ? 0 : hostile
+    this.sim.options.maxPassive = this.ground ? 0 : passive
     // the world's monsters together grow with each player's share, but never past the per-model instance
     // budget with the animals (64: balance.ts checks the defaults the same way)
-    this.sim.options.hostilePerWorld = Math.max(hostile, Math.min(Math.round(c.hostilePerWorld * monsters), 64 - passive))
+    this.sim.options.hostilePerWorld = this.ground ? 0 : Math.max(hostile, Math.min(Math.round(c.hostilePerWorld * monsters), 64 - passive))
   }
   /**
    * may this player be hurt by another player (or their pet) now? Never in a Peaceful world, nor in
@@ -427,10 +429,19 @@ export class GameSession {
   private thirsty = new Set<string>()
   /** Soaked Moss drying ("x,y,z" -> world time it is dry): beside heat, or in the Cinderlands (soak.ts) */
   private drying = new Map<string, number>()
+  /** dirt that may green ("x,y,z" -> world time it is looked at): put down, or uncovered (greenUp) */
+  private greening = new Map<string, number>()
   /** world time in seconds (0 = first sunrise) */
   time = START_TIME
   /** One Block mode (a GEN_VOID world): the islands (null in other worlds; ensureIsland / loadOneBlock make it) */
   oneBlock: OneBlock | null = null
+  /**
+   * Build Ground (a GEN_GROUND world, ground.ts): set before anything else (false in other worlds). Anyone
+   * builds, breaks and uses anything on the ground, and nothing in the world changes off it: water,
+   * pistons, explosions and fire stop at its edge, so the lobby, the gate and the land round stay as they
+   * are. No creatures come (none are spawned) and nobody can hurt anybody (the room makes the world Peaceful).
+   */
+  ground = false
   /** island blocks taken some other way than a break (blown up, pushed, washed away): owner -> world time it comes back */
   private isleRegen = new Map<string, number>()
   /** a new phase's monsters still to come, one by one (world time each comes) */
@@ -484,6 +495,7 @@ export class GameSession {
       this.landStar()
       this.growCrops(this.cropTimer)
       this.spreadGrass()
+      if (this.greening.size) this.greenUp()
       this.cropTimer = 0
       this.pruneAllEffects()
       this.brewAll()
@@ -498,6 +510,8 @@ export class GameSession {
   }
 
   private setBlock(x: number, y: number, z: number, id: number, silent = false) {
+    // Build Ground: nothing changes off the ground (flowing water, pistons, blasts stop at its edge)
+    if (this.ground && !inGround(x, z)) return
     const old = this.world.getBlock(x, y, z)
     this.world.setBlock(x, y, z, id)
     // content phase 12: star beacons and tide hearts are watched
@@ -513,6 +527,11 @@ export class GameSession {
     const key = editKey(x, y, z)
     if (GROW[id]) this.crops.add(key)
     else this.crops.delete(key)
+    // dirt put down, or the dirt under a block taken away, may green in the sun (greenUp)
+    if (old !== id) {
+      if (id === B.dirt) this.greenLater(x, z, key)
+      else if (!OPAQUE[id] && y > 0 && this.world.getBlock(x, y - 1, z) === B.dirt) this.greenLater(x, z, editKey(x, y - 1, z))
+    }
     // Thirsty Moss drinks the poured water it is put down by, or that comes to it; Soaked Moss dries on
     // heat put by it, or that comes to it (soak.ts)
     if (old !== id) {
@@ -534,6 +553,12 @@ export class GameSession {
     if (old !== id && BIG_PART[old] >= 0) {
       const parts: number[] = []
       bigPaintingParts(old, x, y, z, parts)
+      for (let k = 0; k < parts.length; k += 4) if (this.world.getBlock(parts[k], parts[k + 1], parts[k + 2]) === parts[k + 3]) this.setBlock(parts[k], parts[k + 1], parts[k + 2], 0)
+    }
+    // a model of several blocks (a car) goes whole, whichever part was taken
+    if (old !== id && MODEL_PART[old] >= 0) {
+      const parts: number[] = []
+      modelParts(old, x, y, z, parts)
       for (let k = 0; k < parts.length; k += 4) if (this.world.getBlock(parts[k], parts[k + 1], parts[k + 2]) === parts[k + 3]) this.setBlock(parts[k], parts[k + 1], parts[k + 2], 0)
     }
     // One Block: an island's block taken some other way than a break (blown up, pushed, washed out) comes back
@@ -559,6 +584,36 @@ export class GameSession {
       for (let k = 0; k < cells.length; k += 3) this.setBlock(cells[k], cells[k + 1], cells[k + 2], B.air)
       this.setBlock(x, y, z, B.soaked_moss)
       this.events.onSpell?.('soak', x + 0.5, y + 0.5, z + 0.5)
+    }
+  }
+
+  /** dirt at (x, z) ("x,y,z": key) is looked at in a few seconds: green if the sky is open over it (not in the Cinderlands or the Drift: no sun) */
+  private greenLater(x: number, z: number, key: string) {
+    if (this.greening.size >= GREEN_MAX || this.greening.has(key) || isCinder(x) || isDrift(z)) return
+    this.greening.set(key, this.time + GREEN_MIN + this.random() * GREEN_MORE)
+  }
+
+  /**
+   * Waiting dirt whose time came turns to grass if it is the column's top (open sky: nothing solid over it;
+   * a flower or a torch on it lets the light through) with no water on it. Covered again: forgotten. By night
+   * it is looked at again a little later (one look in GREEN_NIGHT_ODDS greens it)
+   */
+  private greenUp() {
+    const day = isDaytime(this.skyTime)
+    for (const [key, at] of this.greening) {
+      if (at > this.time) continue
+      const [x, y, z] = parseEditKey(key)
+      const over = this.world.getBlock(x, y + 1, z)
+      if (this.world.getBlock(x, y, z) !== B.dirt || this.world.topY(x, z) !== y || BLOCK_DEFS[over]?.liquid || isWater(over)) {
+        this.greening.delete(key)
+        continue
+      }
+      if (!day && this.random() * GREEN_NIGHT_ODDS >= 1) {
+        this.greening.set(key, this.time + GREEN_MIN + this.random() * GREEN_MORE)
+        continue
+      }
+      this.greening.delete(key)
+      this.setBlock(x, y, z, B.grass_block)
     }
   }
 
@@ -877,7 +932,12 @@ export class GameSession {
     const dx = p.x - (x + 0.5)
     const dy = p.y - (y + 0.5)
     const dz = p.z - (z + 0.5)
-    return !p.dead && dx * dx + dy * dy + dz * dz <= MAX_REACH * MAX_REACH && this.isleLets(p, x, z)
+    return !p.dead && dx * dx + dy * dy + dz * dz <= MAX_REACH * MAX_REACH && this.isleLets(p, x, z) && this.groundLets(x, z)
+  }
+
+  /** Build Ground: everyone builds, breaks, opens and uses things on the ground, nobody anywhere else */
+  groundLets(x: number, z: number) {
+    return !this.ground || inGround(x, z)
   }
 
   /**
@@ -1006,8 +1066,8 @@ export class GameSession {
     if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || !this.inReach(p, x, y, z)) return null
     const gate = this.world.getBlock(x, y, z)
     if (gate !== B.ember_gate && gate !== B.drift_gate && gate !== B.sky_gate) return null
-    // One Block: the realms are as empty as the rest of the void, the gates stay quiet
-    if (gen === GEN_VOID) return null
+    // One Block: the realms are as empty as the rest of the void, the gates stay quiet (Build Ground: no realms either)
+    if (isMadeWorld(gen)) return null
     const get = (bx: number, by: number, bz: number) => (this.world.probe ? this.world.probe(bx, by, bz) : this.world.getBlock(bx, by, bz))
     let dest: { x: number; y: number; z: number } | null
     // content phase 12: a Drift Gate goes to the Drift's main island, and from the Drift back to the world's
@@ -1117,7 +1177,7 @@ export class GameSession {
 
   /** everyone slept: on to the next sunrise */
   skipNight() {
-    // a sky Creative's sun / moon moved: the sky goes to the morning (the world's time stays)
+    // a sky already moved on: the sky goes to the morning (the world's time stays)
     if (!skyPlain(this.sky)) return skyWake(this.sky, this.time, WAKE_TIME)
     const day = Math.floor(this.time / DAY_LENGTH)
     let t = day * DAY_LENGTH + WAKE_TIME
@@ -1267,6 +1327,8 @@ export class GameSession {
   trample(p: SimPlayer, x: number, y: number, z: number) {
     if (!Number.isInteger(x) || !Number.isInteger(y) || !Number.isInteger(z) || p.dead) return false
     if (Math.abs(p.x - (x + 0.5)) > 1 || Math.abs(p.z - (z + 0.5)) > 1 || Math.abs(p.y - (y + 1)) > 1.5) return false
+    // Build Ground: the land off the ground stays as it is
+    if (!this.groundLets(x, z)) return false
     if (!isFarmland(this.world.getBlock(x, y, z))) return false
     this.setBlock(x, y, z, B.dirt)
     this.popUnsupported(x, y + 1, z)
@@ -1925,6 +1987,16 @@ export class GameSession {
       for (let k = 0; k < bigParts.length; k += 4) {
         const [px, py, pz, pid] = [bigParts[k], bigParts[k + 1], bigParts[k + 2], bigParts[k + 3]]
         if (py >= HEIGHT || !REPLACEABLE[this.world.getBlock(px, py, pz)] || !canStand(pid, px, py, pz, (bx, by, bz) => this.world.getBlock(bx, by, bz))) return false
+      }
+    }
+    // a model (a car) goes down from its part 0: every other part's cell free (and on the Build Ground)
+    if (MODEL_PART[id] >= 0) {
+      if (MODEL_PART[id] !== 0) return false
+      bigParts = []
+      modelParts(id, x, y, z, bigParts)
+      for (let k = 0; k < bigParts.length; k += 4) {
+        const [px, py, pz] = [bigParts[k], bigParts[k + 1], bigParts[k + 2]]
+        if (py < 0 || py >= HEIGHT || !REPLACEABLE[this.world.getBlock(px, py, pz)] || !this.groundLets(px, pz)) return false
       }
     }
     // a bed needs its head cell free too, and ground under both halves
@@ -2650,7 +2722,7 @@ export class GameSession {
   /** (once a second) a player with an Ill Omen who walks into a village where folk live brings a raid on it */
   private omens() {
     const seed = this.world.seed
-    if ((this.world.genVersion ?? 1) < 3 || this.world.genVersion === GEN_VOID || seed === undefined) return
+    if ((this.world.genVersion ?? 1) < 3 || isMadeWorld(this.world.genVersion) || seed === undefined) return
     for (const q of this.players) {
       if (q.dead) continue
       const inv = this.inventories(q.id)

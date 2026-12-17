@@ -23,6 +23,7 @@ import {
   CROSS_TILE,
   CULL_SAME,
   FACE_TILES,
+  BOX_TILES,
   LIGHT_EMIT,
   LIGHT_OPACITY,
   OPAQUE,
@@ -46,13 +47,15 @@ import {
   TINT_SPRUCE,
   TINT_WATER
 } from '../../../server/src/sim/blocks.ts'
+import { PAINT_RGB, TINT_PAINT } from '../../../server/src/sim/content/ids.ts'
 import { CHUNK, HEIGHT } from '../../../server/src/sim/constants.ts'
 import { climate } from '../../../server/src/sim/worldgen.ts'
 import { DIRS, shapeBoxes } from '../../../server/src/sim/shapes.ts'
 import { isWater, liquidTop } from '../../../server/src/sim/water.ts'
 import { GLOW_Y } from './glows'
 
-export const ATLAS_TILES = 32 // tiles per row (512 px atlas of 16 px tiles: up to 1024 textures)
+import { ATLAS_TILES } from './atlasTiles'
+export { ATLAS_TILES }
 const TILE = 256 // one tile in packed uv units (16 texels * 16)
 const INSET = 2 // keep uvs 1/8 texel inside the tile (no bleeding)
 
@@ -559,6 +562,14 @@ const tintFor = (id: number, face: number, lx: number, lz: number, out: number[]
   if (t === TINT_BIRCH) return BIRCH
   if (t === TINT_SPRUCE) return SPRUCE
   if (t === TINT_WATER) return WATER
+  // paint (data/paint.ts): the light texture times the colour
+  if (t >= TINT_PAINT) {
+    const k = (t - TINT_PAINT) * 3
+    out[0] = PAINT_RGB[k]
+    out[1] = PAINT_RGB[k + 1]
+    out[2] = PAINT_RGB[k + 2]
+    return out
+  }
   return WHITE
 }
 const tintTmp = [0, 0, 0]
@@ -824,6 +835,8 @@ const emitShape = (id: number, ri: number, lx: number, y: number, lz: number, ce
   const bz = lz * 16
   const cs = sky[ri]
   const cb = blk[ri]
+  // things of several materials (beds): a texture per box
+  const boxTiles = BOX_TILES[id]
   for (let k = 0; k < shapeBuf.length; k += 6) {
     const x0 = shapeBuf[k]
     const y0 = shapeBuf[k + 1]
@@ -842,7 +855,7 @@ const emitShape = (id: number, ri: number, lx: number, y: number, lz: number, ce
         l = Math.max(l, blkAt(n, cells))
       }
       if (opaqueOut.full()) return
-      const tile = FACE_TILES[id * 6 + f]
+      const tile = boxTiles ? boxTiles[k / 6] : FACE_TILES[id * 6 + f]
       const tu = tileU(tile)
       const tv = tileV(tile)
       const tint = tintFor(id, f, lx, lz, tintTmp)

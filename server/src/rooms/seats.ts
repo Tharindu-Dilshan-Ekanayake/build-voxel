@@ -36,8 +36,8 @@ export const QUEUE_OFFER_MS = envInt('WORLD_QUEUE_OFFER_SECONDS', 30, 3, 600) * 
 export const isMember = (rec: Pick<PlayerRecord, 'member' | 'playtime'> | null | undefined, key: string | null, creator: string | null | undefined) =>
   !!key && (key === creator || rec?.member === true || (rec?.playtime ?? 0) >= MEMBER_SECONDS)
 
-/** the seats a player may take: members also the reserved ones */
-export const seatLimit = (member: boolean) => (member ? MAX_ONLINE : PUBLIC_SEATS)
+/** the seats a player may take: members also the reserved ones; `cap`: a world with that many seats, none reserved (Build Ground) */
+export const seatLimit = (member: boolean, cap?: number) => (cap !== undefined ? cap : member ? MAX_ONLINE : PUBLIC_SEATS)
 
 export type Waiting = { key: string; member: boolean; since: number; offerUntil: number }
 
@@ -66,9 +66,9 @@ export const planOffers = (entries: Waiting[], online: number, now: number) => {
  * in). Seats held for offered players count as taken; without an offer, a queued player who goes
  * first (any member, or anyone when this player is not a member) is let in before them.
  */
-export const mayTakeSeat = (key: string | null, member: boolean, online: number, entries: Waiting[], now: number) => {
+export const mayTakeSeat = (key: string | null, member: boolean, online: number, entries: Waiting[], now: number, cap?: number) => {
   const held = entries.filter(e => e.key !== key && e.offerUntil > now).length
-  if (online + held >= seatLimit(member)) return false
+  if (online + held >= seatLimit(member, cap)) return false
   const mine = key ? entries.find(e => e.key === key) : undefined
   if (mine && mine.offerUntil > now) return true
   return !entries.some(e => e.key !== key && e.offerUntil <= now && (e.member || !member))

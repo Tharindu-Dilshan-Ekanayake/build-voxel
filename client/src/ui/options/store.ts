@@ -31,7 +31,6 @@ export type Options = {
   bobbing: boolean
   /** sprinting and fast flight widen the view a little */
   speedFov: boolean
-  minimap: boolean
   nameTags: boolean
   bubbles: boolean
   /** Survival's "Next goal" box (the player may leave it off, or skip a goal) */
@@ -56,7 +55,6 @@ export const DEFAULTS: Options = {
   invert: false,
   bobbing: true,
   speedFov: true,
-  minimap: true,
   nameTags: true,
   bubbles: true,
   goals: true,

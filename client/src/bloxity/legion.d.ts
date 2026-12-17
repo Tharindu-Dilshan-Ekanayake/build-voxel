@@ -1,6 +1,6 @@
 /**
  * Minimal typings for the Boxity SDK (global `window.Legion.SDK`), loaded by
- * <script src="https://sdk.bloxity.io/legion-sdk.min.js"> in index.html.
+ * <script src="https://sdk.bloxity.io/v1/legion-sdk.min.js"> in index.html.
  * Only the surface this game uses is typed.
  */
 export {}
@@ -149,6 +149,9 @@ declare global {
       showCustomizer(): void
       getEmotes?(): Promise<LegionEmote[]>
       getEmoteCatalog?(): Promise<LegionEmote[]>
+      /** walking animations (registerFeature('walks')): null = the game's own walk */
+      getWalk?(): Promise<{ id: string; name: string; clip: LegionEmoteClip } | null>
+      getWalkById?(id: string): Promise<{ id: string; name: string; clip: LegionEmoteClip } | null>
     }
 
     character?: {

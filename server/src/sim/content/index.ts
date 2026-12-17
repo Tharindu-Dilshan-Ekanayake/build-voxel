@@ -232,6 +232,7 @@ export const validateContent = (): string[] => {
       if (at !== b.id && !oneWay) errors.push(`${where}: its toggle does not toggle back`)
     }
     if (b.shape && b.render !== 8) errors.push(`${where}: a shaped block needs render RENDER_SHAPE`)
+    if (b.boxTiles && (b.shape?.kind !== 'boxes' || !b.boxes || b.boxTiles.length * 6 !== b.boxes.length)) errors.push(`${where}: boxTiles needs shape 'boxes' and one texture per box`)
     const g = b.grow
     if (g) {
       if (!(g.seconds > 0)) errors.push(`${where}: grow seconds must be > 0`)

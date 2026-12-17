@@ -2099,6 +2099,614 @@ Object.assign(P, {
     })
 })
 
+// ------------------------------------------------------------ the modern world (2026-12-16): data/city.ts
+// Side faces: x = across the face as seen (left to right), y = down from the top of the block. Things
+// are drawn facing north (their front: the +z face); tops: x east, y south (the front edge at y 15).
+const ASPHALT: Rgb = [58, 60, 64]
+const asphaltAt = (x: number, y: number) => {
+  const h = hash(x, y, 1901)
+  if (h > 0.94) return shade(ASPHALT, 1.35)
+  if (h < 0.05) return shade(ASPHALT, 0.78)
+  return shade(ASPHALT, 0.92 + fbm(x, y, 1902) * 0.14)
+}
+const PAINT_WHITE: Rgb = [236, 236, 230]
+const PAINT_YELLOW: Rgb = [240, 196, 40]
+const COURT: Rgb = [52, 124, 98]
+const courtAt = (x: number, y: number) => shade(COURT, 0.95 + vnoise(x, y, 8, 1905) * 0.06 + hash(x, y, 1906) * 0.03)
+const STEEL: Rgb = [112, 118, 126]
+const METAL: Rgb = [150, 154, 160]
+const metalAt = (x: number, y: number, c: Rgb = METAL, seed = 1910) => shade(c, 0.93 + hash(x >> 1, y, seed) * 0.06 + hash(x, y, seed + 1) * 0.04)
+const DARK: Rgb = [36, 38, 42]
+const BENCH_IRON: Rgb = [44, 46, 50]
+const WHITE: Rgb = [238, 240, 240]
+const whiteAt = (x: number, y: number, seed = 1915) => shade(WHITE, 0.95 + vnoise(x, y, 8, seed) * 0.05)
+const WOOD_WARM: Rgb = [164, 112, 66]
+const woodWarm = (x: number, y: number, seed = 1920) => shade(WOOD_WARM, 0.88 + vnoise(x * 0.25, y * 2, 4, seed) * 0.16 + hash(x, y, seed + 1) * 0.04)
+const GRANITE: Rgb = [62, 64, 70]
+const graniteAt = (x: number, y: number) => {
+  const h = hash(x, y, 1925)
+  return h > 0.9 ? shade([170, 168, 160], 0.9 + h * 0.1) : h < 0.12 ? shade(GRANITE, 0.75) : shade(GRANITE, 0.95 + vnoise(x, y, 4, 1926) * 0.1)
+}
+const GLASS_DARK: Rgb = [40, 52, 66]
+const inBox = (x: number, y: number, x0: number, y0: number, x1: number, y1: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1
+const fabric = (c: Rgb, x: number, y: number, seed: number) => shade(c, 0.9 + vnoise(x, y, 2, seed) * 0.1 + hash(x, y, seed + 1) * 0.05)
+
+Object.assign(P, {
+  // ---- roads and city
+  asphalt: (t: Tile) => t.each(asphaltAt),
+  // a line along the road (the way the player looked): dashed white, solid double yellow; road_line_x: across
+  road_line: (t: Tile) => t.each((x, y) => ((x === 7 || x === 8) && y >= 2 && y <= 13 ? shade(PAINT_WHITE, 0.94 + hash(x, y, 1930) * 0.06) : asphaltAt(x, y))),
+  road_line_x: (t: Tile) => t.each((x, y) => ((y === 7 || y === 8) && x >= 2 && x <= 13 ? shade(PAINT_WHITE, 0.94 + hash(x, y, 1930) * 0.06) : asphaltAt(x, y))),
+  road_yellow: (t: Tile) => t.each((x, y) => (x === 5 || x === 6 || x === 9 || x === 10 ? shade(PAINT_YELLOW, 0.94 + hash(x, y, 1931) * 0.06) : asphaltAt(x, y))),
+  road_yellow_x: (t: Tile) => t.each((x, y) => (y === 5 || y === 6 || y === 9 || y === 10 ? shade(PAINT_YELLOW, 0.94 + hash(x, y, 1931) * 0.06) : asphaltAt(x, y))),
+  zebra: (t: Tile) => t.each((x, y) => (x >= 3 && x <= 12 ? shade(PAINT_WHITE, 0.92 + hash(x, y, 1932) * 0.08) : asphaltAt(x, y))),
+  zebra_x: (t: Tile) => t.each((x, y) => (y >= 3 && y <= 12 ? shade(PAINT_WHITE, 0.92 + hash(x, y, 1932) * 0.08) : asphaltAt(x, y))),
+  // pavement: one big concrete slab a block, its joints at the edges
+  sidewalk: (t: Tile) => t.each((x, y) => (x === 15 || y === 15 ? shade([150, 150, 146], 0.9) : x === 0 || y === 0 ? shade([196, 196, 190], 1) : shade([178, 178, 172], 0.94 + fbm(x, y, 1933) * 0.08))),
+  traffic_light_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 12) return metalAt(x, y, [90, 96, 102])
+      for (const [cy, c] of [[2, [240, 54, 44]], [6, [250, 186, 44]], [10, [70, 226, 100]]] as [number, Rgb][]) {
+        const d = Math.hypot(x - 7.5, y - cy)
+        if (d < 1.7) return d < 0.8 ? mix(c, [255, 255, 255], 0.35) : c
+      }
+      return x === 5 || x === 10 || y === 0 ? shade(DARK, 1.4) : DARK
+    }),
+  traffic_light_side: (t: Tile) => t.each((x, y) => (y >= 12 ? metalAt(x, y, [90, 96, 102]) : y === 0 || y === 4 || y === 8 ? shade(DARK, 1.5) : DARK)),
+  metal_grey: (t: Tile) => t.each((x, y) => metalAt(x, y)),
+  // a stop sign: a red octagon, a white rim and a white word; the post below
+  stop_sign: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 12) return x === 7 || x === 8 ? metalAt(x, y) : null
+      const dx = Math.abs(x - 7.5)
+      const dy = Math.abs(y - 5.5)
+      if (dx > 6 || dy > 6 || dx + dy > 8.5) return null
+      if (dx > 5 || dy > 5 || dx + dy > 7.5) return PAINT_WHITE
+      if (y >= 4 && y <= 6 && x >= 3 && x <= 12 && (x % 3 !== 2 || y === 5)) return PAINT_WHITE
+      return shade([200, 30, 34], 0.95 + hash(x, y, 1935) * 0.06)
+    }),
+  stop_sign_back: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 12) return x === 7 || x === 8 ? metalAt(x, y) : null
+      const dx = Math.abs(x - 7.5)
+      const dy = Math.abs(y - 5.5)
+      return dx > 6 || dy > 6 || dx + dy > 8.5 ? null : metalAt(x, y, [168, 172, 176])
+    }),
+  // a bus stop sign: blue, a white rim, a white bus
+  bus_stop_sign: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 12) return x === 7 || x === 8 ? metalAt(x, y) : shade(DARK, 1.2)
+      if (x < 2 || x > 13) return shade(DARK, 1.2)
+      if (x === 2 || x === 13 || y === 0 || y === 11) return PAINT_WHITE
+      if (y === 9 && (x === 5 || x === 10)) return DARK
+      if (inBox(x, y, 4, 3, 11, 8)) return y === 4 || y === 5 ? (x % 2 === 1 && x < 11 ? [120, 190, 240] : PAINT_WHITE) : PAINT_WHITE
+      return [36, 96, 196]
+    }),
+  sign_back_metal: (t: Tile) => t.each((x, y) => (y >= 12 ? (x === 7 || x === 8 ? metalAt(x, y) : shade(DARK, 1.2)) : x < 2 || x > 13 ? shade(DARK, 1.2) : metalAt(x, y, [168, 172, 176]))),
+  // a park bench: wooden slats on black iron legs
+  bench_side: (t: Tile) => t.each((x, y) => (y >= 10 ? metalAt(x, y, BENCH_IRON) : y === 3 || y === 6 || y === 0 ? shade(WOOD_WARM, 0.62) : woodWarm(x, y))),
+  bench_top: (t: Tile) => t.each((x, y) => (y % 3 === 2 ? shade(WOOD_WARM, 0.62) : woodWarm(x, y, 1922))),
+  // a fire hydrant: round, red, a bolted ring and a cap
+  hydrant: (t: Tile) =>
+    t.each((x, y) => {
+      const round = 1.12 - Math.abs(x - 7.5) * 0.05
+      if (y === 5 || y === 1) return shade([150, 26, 24], round)
+      return shade([208, 40, 34], round * (0.95 + hash(x, y, 1940) * 0.06))
+    }),
+  hydrant_top: (t: Tile) => t.each((x, y) => (Math.hypot(x - 7.5, y - 7.5) < 1.6 ? [120, 120, 126] : shade([208, 40, 34], 1.05 - Math.hypot(x - 7.5, y - 7.5) * 0.04))),
+  // a street bin: dark green ribs, a lid with a slot
+  bin_side: (t: Tile) => t.each((x, y) => (y <= 3 ? shade([40, 70, 50], y === 3 ? 0.7 : 0.9) : shade([52, 96, 64], x % 2 === 0 ? 1.08 : 0.9))),
+  bin_top: (t: Tile) => t.each((x, y) => (inBox(x, y, 5, 7, 10, 8) ? [18, 20, 20] : shade([44, 80, 56], 0.95 + hash(x, y, 1941) * 0.06))),
+  // a traffic cone: orange, a white band, a black base
+  cone: (t: Tile) => t.each((x, y) => (y === 15 ? [30, 30, 32] : y === 7 || y === 8 ? [246, 246, 240] : shade([246, 112, 30], 0.95 + hash(x, y, 1942) * 0.06))),
+  cone_top: (t: Tile) => t.each((x, y) => (Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)) > 3 ? [34, 34, 36] : [246, 112, 30])),
+  // a road barrier: a red and white striped bar on grey legs
+  barrier: (t: Tile) => t.each((x, y) => (y >= 7 ? metalAt(x, y, [96, 100, 106]) : ((x + y) >> 2) % 2 === 0 ? [214, 40, 38] : [242, 242, 236])),
+  // ---- buildings
+  // an office tower's dark glass: the sky in it, thin grey frames
+  office_window: (t: Tile) =>
+    t.each((x, y) => {
+      if (x === 0 || y === 0) return [118, 124, 132]
+      if (y === 15) return [70, 76, 84]
+      const sky = mix([34, 58, 92], [104, 146, 186], Math.max(0, 1 - (x + y) / 24))
+      return x - y > 6 && x - y < 9 ? mix(sky, [210, 230, 245], 0.35) : sky
+    }),
+  // mirrored silver-blue glass panels
+  mirror_glass: (t: Tile) =>
+    t.each((x, y) => {
+      if (x % 8 === 0 || y % 8 === 0) return [96, 110, 120]
+      const glow = Math.max(0, 1 - Math.abs(x - y - 2) / 5)
+      return mix(mix([110, 146, 164], [168, 198, 212], (16 - y) / 16), [236, 246, 250], glow * 0.45)
+    }),
+  // a steel I-beam: the flanges, rivets, the web between
+  steel_beam: (t: Tile) =>
+    t.each((x, y) => {
+      if (x <= 1 || x >= 14) return metalAt(x, y, STEEL, 1945)
+      if (x === 2 || x === 13) return shade(STEEL, 0.62)
+      if (y % 4 === 1 && (x === 4 || x === 11)) return shade(STEEL, 1.3)
+      return shade(STEEL, 0.82 + hash(x, y, 1946) * 0.05)
+    }),
+  steel_beam_end: (t: Tile) => t.each((x, y) => (y <= 2 || y >= 13 || (x >= 6 && x <= 9) ? metalAt(x, y, STEEL, 1947) : [30, 32, 36])),
+  // corrugated sheet metal: vertical ridges
+  corrugated_metal: (t: Tile) => t.each((x, y) => shade([152, 160, 166], [1.18, 1.02, 0.78, 0.96][x % 4] + hash(x, y, 1948) * 0.04)),
+  // clay roof tiles: rows of rounded red tiles
+  roof_tiles: (t: Tile) =>
+    t.each((x, y) => {
+      const row = y >> 2
+      const tx = (x + (row % 2) * 2) % 4
+      const base = shade([180, 80, 50], 0.9 + hash((x + (row % 2) * 2) >> 2, row, 1950) * 0.16)
+      if (y % 4 === 3) return shade(base, 0.62)
+      return shade(base, tx === 0 ? 0.82 : tx === 1 ? 1.12 : 1)
+    }),
+  white_bricks: (t: Tile) => t.each((x, y) => brickAt(x, y, [236, 234, 228], [196, 194, 188], 8, 4, 1952)),
+  // a shop's rolling shutter: grey slats, a bottom bar
+  rolling_shutter: (t: Tile) => t.each((x, y) => (y >= 14 ? shade(METAL, 0.6) : y % 2 === 0 ? metalAt(x, y, [176, 180, 184], 1953) : shade(METAL, 0.8))),
+  // ---- inside a home
+  bath_tiles: (t: Tile) => t.each((x, y) => (x % 4 === 3 || y % 4 === 3 ? [178, 194, 204] : shade([236, 244, 248], 0.97 + hash(x >> 2, y >> 2, 1955) * 0.03 + ((x % 4) + (y % 4) === 0 ? 0.03 : 0)))),
+  sofa_grey: (t: Tile) => t.each((x, y) => (y >= 13 ? woodWarm(x, y, 1957) : (y === 8 || (x === 8 && y > 8)) ? shade([118, 120, 126], 0.8) : fabric([128, 130, 136], x, y, 1958))),
+  sofa_grey_top: (t: Tile) => t.each((x, y) => (x === 8 ? shade([118, 120, 126], 0.8) : fabric([136, 138, 144], x, y, 1959))),
+  sofa_blue: (t: Tile) => t.each((x, y) => (y >= 13 ? woodWarm(x, y, 1957) : (y === 8 || (x === 8 && y > 8)) ? shade([46, 80, 140], 0.8) : fabric([52, 88, 150], x, y, 1960))),
+  sofa_blue_top: (t: Tile) => t.each((x, y) => (x === 8 ? shade([46, 80, 140], 0.8) : fabric([58, 96, 160], x, y, 1961))),
+  // a flat TV: a thin black frame, a dark screen with a soft gleam, a stand
+  tv_screen: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 11) return (y < 15 && (x === 7 || x === 8)) || (y === 15 && x >= 5 && x <= 10) ? [50, 52, 56] : [24, 24, 26]
+      if (x === 0 || x === 15 || y <= 1 || y === 10) return [20, 20, 22]
+      const gleam = x - y > 4 && x - y < 7 ? 0.25 : 0
+      return mix(mix([26, 34, 54], [44, 66, 104], (x + (10 - y)) / 24), [180, 200, 230], gleam)
+    }),
+  tv_back: (t: Tile) => t.each((x, y) => (y % 3 === 0 && x > 3 && x < 12 ? [30, 30, 34] : shade([48, 48, 54], 0.95 + hash(x, y, 1963) * 0.06))),
+  // a steel fridge: a freezer door on top, long handles
+  fridge_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y === 5 || y === 15) return [96, 100, 106]
+      if ((x === 12 || x === 13) && ((y >= 1 && y <= 3) || (y >= 7 && y <= 12))) return [86, 90, 96]
+      return metalAt(x, y, [200, 204, 208], 1965)
+    }),
+  fridge_side: (t: Tile) => t.each((x, y) => metalAt(x, y, [192, 196, 200], 1966)),
+  // a kitchen: a granite top, white doors with small handles, a dark plinth
+  counter_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 1) return graniteAt(x, y)
+      if (y === 15) return [40, 40, 44]
+      if (x === 7 || x === 8 || y === 5) return [196, 196, 192]
+      if (y === 3 && (x === 5 || x === 6 || x === 9 || x === 10)) return [120, 124, 130]
+      return whiteAt(x, y, 1967)
+    }),
+  counter_side: (t: Tile) => t.each((x, y) => (y <= 1 ? graniteAt(x, y) : y === 15 ? [40, 40, 44] : whiteAt(x, y, 1968))),
+  counter_top: (t: Tile) => t.each(graniteAt),
+  // a sink: a steel basin and its tap
+  sink_top: (t: Tile) =>
+    t.each((x, y) => {
+      if ((x === 7 || x === 8) && y <= 3) return [200, 204, 210]
+      if (inBox(x, y, 3, 5, 12, 13)) return inBox(x, y, 4, 6, 11, 12) ? (Math.hypot(x - 7.5, y - 9) < 1 ? [40, 40, 44] : metalAt(x, y, [150, 156, 162], 1969)) : [190, 196, 202]
+      return graniteAt(x, y)
+    }),
+  // a stove: knobs, an oven door with a window and a handle
+  stove_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 2) return [2, 5, 10, 13].some(k => Math.abs(x - k) < 1 && y === 1) ? [200, 200, 204] : [40, 40, 44]
+      if (y === 3) return x >= 3 && x <= 12 ? [210, 214, 220] : metalAt(x, y, [170, 174, 180])
+      if (inBox(x, y, 3, 5, 12, 11)) return inBox(x, y, 4, 6, 11, 10) ? (y === 6 ? [70, 70, 76] : [26, 26, 30]) : [60, 60, 66]
+      if (y === 13) return [90, 94, 100]
+      return metalAt(x, y, [170, 174, 180], 1970)
+    }),
+  stove_top: (t: Tile) =>
+    t.each((x, y) => {
+      for (const [cx, cy] of [[4, 4], [11, 4], [4, 11], [11, 11]]) {
+        const d = Math.hypot(x - cx, y - cy)
+        if (d < 3.2) return d > 2.2 || d < 0.9 ? [96, 96, 104] : [30, 30, 34]
+      }
+      return [22, 22, 24]
+    }),
+  porcelain: (t: Tile) => t.each((x, y) => shade([242, 244, 246], 0.94 + vnoise(x, y, 8, 1972) * 0.06 - (y === 15 ? 0.06 : 0))),
+  toilet_top: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 4) return Math.hypot(x - 7.5, y - 2.5) < 1.2 ? [190, 196, 204] : shade([242, 244, 246], 0.97)
+      const d = Math.hypot((x - 7.5) / 3.2, (y - 10) / 3)
+      if (d < 1) return d < 0.55 ? [140, 186, 210] : [168, 206, 222]
+      return shade([242, 244, 246], 0.96 + vnoise(x, y, 8, 1973) * 0.04)
+    }),
+  ceiling_light: (t: Tile) => t.each((x, y) => (Math.abs(x - 7.5) > 4 || Math.abs(y - 7.5) > 4 ? [214, 214, 210] : [255, 252, 236])),
+  // a computer: a screen with windows on a blue desktop, a keyboard in front
+  monitor_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 12) return (y < 15 && (x === 7 || x === 8)) || y === 15 ? [50, 52, 56] : [28, 28, 30]
+      if (x <= 2 || x >= 13 || y <= 3 || y === 11) return [22, 22, 24]
+      if (inBox(x, y, 4, 5, 9, 9)) return y === 5 ? [60, 130, 220] : [236, 238, 240]
+      if (inBox(x, y, 10, 7, 12, 10)) return y === 7 ? [60, 130, 220] : [210, 220, 232]
+      return mix([40, 110, 200], [90, 160, 230], (y - 4) / 8)
+    }),
+  computer_top: (t: Tile) => t.each((x, y) => (y >= 11 && x >= 3 && x <= 12 ? (x % 2 === 0 || y === 11 ? [64, 66, 70] : [206, 208, 212]) : [44, 46, 50])),
+  // a wardrobe: two wooden doors, long steel handles
+  wardrobe_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (x === 7 || x === 8) return x === 7 ? shade(WOOD_WARM, 0.55) : shade(WOOD_WARM, 0.7)
+      if ((x === 5 || x === 10) && y >= 6 && y <= 9) return [200, 204, 210]
+      if (x === 0 || x === 15 || y === 0 || y === 15) return shade(WOOD_WARM, 0.75)
+      return woodWarm(x, y, 1975)
+    }),
+  // a washing machine: a control strip, the round glass door
+  washer_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 3) return y === 0 ? [150, 154, 160] : x >= 3 && x <= 6 && y === 2 ? [40, 90, 140] : Math.hypot(x - 11.5, y - 2) < 1.2 ? [120, 124, 130] : [214, 216, 218]
+      const d = Math.hypot(x - 7.5, y - 9.5)
+      if (d < 4.6) return d > 3.6 ? [186, 190, 196] : d > 2.6 && x + y < 15 ? [120, 150, 180] : [64, 84, 108]
+      return whiteAt(x, y, 1976)
+    }),
+  // ---- park and sport
+  swing_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (x <= 1 || x >= 14 || y <= 1) return metalAt(x, y, [52, 104, 196], 1978)
+      if (y === 11 && x >= 3 && x <= 12) return [38, 38, 40]
+      if ((x === 4 || x === 11) && y < 11) return y % 2 === 0 ? [170, 170, 176] : [120, 120, 126]
+      return metalAt(x, y, [52, 104, 196], 1978)
+    }),
+  swing_side: (t: Tile) => t.each((x, y) => (y === 11 && x >= 6 && x <= 10 ? [38, 38, 40] : metalAt(x, y, [52, 104, 196], 1979))),
+  slide: (t: Tile) => t.each((x, y) => (x <= 3 || x >= 12 ? shade([214, 52, 44], 0.95 + hash(x, y, 1980) * 0.06) : shade([246, 204, 44], 0.97 + (x === 4 || x === 11 ? -0.12 : 0) + hash(x, y, 1981) * 0.04))),
+  fountain_side: (t: Tile) => t.each((x, y) => brickAt(x, y, [208, 204, 194], [170, 166, 156], 8, 4, 1982)),
+  fountain_top: (t: Tile) =>
+    t.each((x, y) => {
+      if (x < 2 || x > 13 || y < 2 || y > 13) return shade([214, 210, 200], 0.94 + hash(x, y, 1983) * 0.06)
+      const ring = Math.sin(Math.hypot(x - 7.5, y - 7.5) * 1.6)
+      return mix([52, 132, 204], [130, 200, 240], ring * 0.25 + 0.25 + (hash(x, y, 1984) > 0.9 ? 0.4 : 0))
+    }),
+  // a goal: white posts, a net (see-through)
+  goal_net: (t: Tile) => t.each((x, y) => (x <= 1 || x >= 14 || y <= 1 ? [244, 244, 240] : x % 3 === 0 || y % 3 === 0 ? [226, 228, 226] : null)),
+  hoop_board: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 7 && x >= 2 && x <= 13) {
+        if (x === 2 || x === 13 || y === 0 || y === 7) return [214, 46, 40]
+        if ((x === 6 || x === 9) && y >= 4) return [214, 46, 40]
+        if (y === 4 && x >= 6 && x <= 9) return [214, 46, 40]
+        return [244, 244, 242]
+      }
+      if (y === 8 && x >= 5 && x <= 10) return [244, 112, 24]
+      return metalAt(x, y, [96, 100, 106])
+    }),
+  hoop_side: (t: Tile) => t.each((x, y) => (y === 8 ? [244, 112, 24] : metalAt(x, y, [96, 100, 106]))),
+  hoop_top: (t: Tile) => t.each((x, y) => (y >= 4 ? [244, 112, 24] : metalAt(x, y, [96, 100, 106]))),
+  planter_side: (t: Tile) => t.each((x, y) => (y % 5 === 4 ? shade([110, 72, 44], 0.7) : woodWarm(x, y, 1986))),
+  planter_top: (t: Tile) => t.each((x, y) => (x <= 1 || x >= 14 || y <= 1 || y >= 14 ? woodWarm(x, y, 1987) : dirtAt(x, y, 1988))),
+  flower_box_flowers: (t: Tile) =>
+    t.each((x, y) => {
+      const blooms: [number, number, Rgb][] = [[3, 4, [236, 60, 90]], [8, 2, [250, 210, 60]], [12, 5, [150, 90, 230]], [5, 8, [250, 250, 250]], [11, 9, [240, 120, 40]]]
+      for (const [cx, cy, c] of blooms) {
+        const d = Math.hypot(x - cx, y - cy)
+        if (d < 1.8) return d < 0.7 ? [255, 236, 120] : c
+      }
+      if (y > 3 && (x === 3 || x === 8 || x === 12 || x === 5 || x === 11) && hash(x, y, 1989) > 0.15) return shade([66, 140, 60], 0.85 + hash(x, y, 1990) * 0.2)
+      if (y > 9 && hash(x, y, 1991) > 0.55) return shade([80, 160, 70], 0.8 + hash(x, y, 1992) * 0.3)
+      return null
+    }),
+  rubber_floor: (t: Tile) => t.each((x, y) => (hash(x, y, 1993) > 0.9 ? [[240, 200, 60], [60, 140, 220], [70, 170, 90]][Math.floor(hash(x, y, 1994) * 3)] as Rgb : shade([178, 72, 58], 0.9 + hash(x, y, 1995) * 0.14))),
+  court_floor: (t: Tile) => t.each(courtAt),
+  court_line: (t: Tile) => t.each((x, y) => (x === 7 || x === 8 ? PAINT_WHITE : courtAt(x, y))),
+  court_line_x: (t: Tile) => t.each((x, y) => (y === 7 || y === 8 ? PAINT_WHITE : courtAt(x, y))),
+  // a glass balcony railing: a steel top rail and posts, clear glass between
+  glass_railing: (t: Tile) => t.each((x, y) => (y <= 1 || x === 0 || x === 15 ? metalAt(x, y, [184, 190, 196]) : y === 15 ? [150, 156, 162] : (x + y) % 11 === 0 || (x + y) % 11 === 1 ? [214, 236, 246] : null)),
+  white_picket: (t: Tile) => t.each((x, y) => shade(PAINT_WHITE, 0.92 + hash(x >> 1, y, 1996) * 0.05 + hash(x, y, 1997) * 0.03)),
+  // a glass door: a steel frame, a long handle, clear glass
+  glass_door_bottom: (t: Tile) =>
+    t.each((x, y) => {
+      if (x <= 1 || x >= 14 || y >= 13) return metalAt(x, y, [80, 84, 92])
+      if ((x === 11 || x === 12) && y <= 6) return [214, 218, 224]
+      return (x + y) % 9 === 0 ? [214, 236, 246] : null
+    }),
+  glass_door_top: (t: Tile) =>
+    t.each((x, y) => {
+      if (x <= 1 || x >= 14 || y <= 1) return metalAt(x, y, [80, 84, 92])
+      if ((x === 11 || x === 12) && y >= 10) return [214, 218, 224]
+      return (x + y) % 9 === 0 ? [214, 236, 246] : null
+    }),
+  ...carTextures()
+})
+
+/**
+ * Paint (data/paint.ts): blocks of every colour. The tinted textures are painted light and neutral (the
+ * shader multiplies them by the colour), so white paint shows them as painted here.
+ */
+const PAINT_BASE: Rgb = [232, 232, 230]
+const HEART = ['.##..##.', '########', '.######.', '..####..', '...##...']
+const neonAt = (x: number, y: number): Rgb | null => {
+  if (y >= 6 && y <= 10 && x >= 4 && x <= 11 && HEART[y - 6][x - 4] === '#') return grey(252)
+  if ((y === 4 || y === 12) && x >= 2 && x <= 13) return grey(246)
+  if ((x === 2 || x === 13) && y >= 4 && y <= 12) return grey(246)
+  return null
+}
+const LEAVES: [number, number, number, number][] = [[4, 6, 3.2, 2], [11.5, 5, 3.2, 2], [7.5, 2.5, 2.2, 2.6], [3, 11, 3, 1.8], [12.5, 10.5, 3, 1.8], [7.5, 8, 2.4, 2.2]]
+const STEP_STONES: [number, number, number][] = [[4, 4, 3.4], [11.5, 6, 3.6], [5.5, 12, 3.2], [13.5, 13.5, 2.2]]
+const CANS: Rgb[] = [[220, 60, 60], [60, 140, 220], [240, 200, 60], [80, 180, 80]]
+Object.assign(P, {
+  // ---- painted building blocks (tinted)
+  paint_planks: (t: Tile) =>
+    t.each((x, y) => {
+      const row = y >> 2
+      if ((y & 3) === 3) return shade(PAINT_BASE, 0.72)
+      if ((x + row * 6) % 16 === 0) return shade(PAINT_BASE, 0.8)
+      return shade(PAINT_BASE, 0.9 + vnoise(x * 0.25, y * 2, 4, 2601 + row) * 0.08 + hash(x, y, 2602) * 0.03 + ((y & 3) === 0 ? 0.03 : 0))
+    }),
+  paint_bricks: (t: Tile) => t.each((x, y) => brickAt(x, y, [236, 236, 234], [176, 176, 174], 8, 4, 2610)),
+  stucco: (t: Tile) =>
+    t.each((x, y) => {
+      const h = hash(x, y, 2621)
+      return shade(PAINT_BASE, 0.93 + fbm(x, y, 2620) * 0.07 + (h > 0.93 ? -0.06 : h < 0.04 ? 0.04 : 0))
+    }),
+  paint_stone_bricks: (t: Tile) =>
+    t.each((x, y) => {
+      const row = y >> 3
+      const off = row % 2 === 0 ? 0 : 8
+      const lx = (x + off) & 15
+      const ly = y & 7
+      if (ly === 7 || lx === 15) return shade(PAINT_BASE, 0.66)
+      const bevel = ly === 0 || lx === 0 ? 0.06 : ly === 6 || lx === 14 ? -0.08 : 0
+      return shade(PAINT_BASE, 0.88 + bevel + fbm(x, y, 2630 + row) * 0.1)
+    }),
+  paint_window: (t: Tile) =>
+    t.each((x, y) => {
+      if (x <= 1 || x >= 14 || y <= 1 || y >= 14) return shade(PAINT_BASE, x === 0 || y === 0 ? 1.06 : x === 15 || y === 15 ? 0.8 : 0.96)
+      if (x === 7 || x === 8 || y === 7 || y === 8) return shade(PAINT_BASE, x === 7 || y === 7 ? 1 : 0.88)
+      return (x + y) % 9 === 0 && ((x < 7) === (y < 7)) ? [236, 246, 250] : null
+    }),
+  // ---- home (tinted cloth, lamps)
+  fabric: (t: Tile) => t.each((x, y) => (y === 15 ? shade(PAINT_BASE, 0.7) : shade(fabric(PAINT_BASE, x, y, 2640), (x + y) & 1 ? 0.97 : 1))),
+  fabric_top: (t: Tile) =>
+    t.each((x, y) => {
+      if (x === 7 || x === 8) return shade(PAINT_BASE, x === 7 ? 0.8 : 0.88)
+      const edge = x === 0 || x === 15 || y === 0 || y === 15
+      const puff = 1 - Math.hypot((x & 7) - 3.5, y - 7.5) * 0.025
+      return shade(fabric(PAINT_BASE, x, y, 2641), (edge ? 0.86 : 1) * puff)
+    }),
+  curtain: (t: Tile) =>
+    t.each((x, y) => (y <= 1 ? shade(PAINT_BASE, y === 0 ? 0.6 : 0.5) : shade(fabric(PAINT_BASE, x, y, 2645), 0.8 + 0.2 * (0.5 + 0.5 * Math.cos((x * Math.PI) / 2))))),
+  // rows 0..6 the shade (box y 10..16), rows 7..15 the pole, row 15 the foot
+  lampshade: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 6) return y === 0 || y === 6 ? shade(PAINT_BASE, 0.84) : shade(fabric([250, 248, 240], x, y, 2650), x % 4 === 0 ? 0.95 : 1)
+      return y === 15 ? grey(72) : grey(110 + hash(x, y, 2651) * 8)
+    }),
+  lampshade_top: (t: Tile) =>
+    t.each((x, y) => {
+      const d = Math.hypot(x - 7.5, y - 7.5)
+      if (d < 2) return [255, 252, 236]
+      return shade(fabric([250, 248, 240], x, y, 2652), 1 - d * 0.02)
+    }),
+  // a parasol: stripes all over (its pole too), ribs underneath; an awning the same
+  parasol: (t: Tile) => t.each((x, y) => shade((x >> 1) & 1 ? grey(250) : grey(206), 0.95 + hash(x, y, 2660) * 0.05)),
+  parasol_under: (t: Tile) => t.each((x, y) => (x === y || x + y === 15 || x === 7 || y === 7 ? grey(120) : shade((x >> 1) & 1 ? grey(186) : grey(156), 0.95 + hash(x, y, 2661) * 0.05))),
+  awning: (t: Tile) => t.each((x, y) => shade((x >> 1) & 1 ? grey(250) : grey(198), 0.94 + hash(x, y, 2662) * 0.04 + (y % 4 === 3 ? -0.08 : 0))),
+  awning_under: (t: Tile) => t.each((x, y) => shade((x >> 1) & 1 ? grey(176) : grey(146), 0.95 + hash(x, y, 2663) * 0.05)),
+  // a neon sign: bright tubes (a heart in a frame) on a dark back; the sign's colour is the tube's
+  neon_tubes: (t: Tile) =>
+    t.each((x, y) => {
+      const c = neonAt(x, y)
+      if (c) return c
+      const near = neonAt(x - 1, y) || neonAt(x + 1, y) || neonAt(x, y - 1) || neonAt(x, y + 1)
+      return near ? grey(96) : shade([44, 44, 50], 0.9 + hash(x, y, 2670) * 0.1)
+    }),
+  neon_side: (t: Tile) => t.each((x, y) => shade([52, 52, 58], 0.9 + hash(x, y, 2671) * 0.1)),
+  // ---- shops and the street
+  shop_window: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 13) return metalAt(x, y, y === 13 ? [92, 96, 102] : [70, 74, 80], 2680)
+      if (x === 0 || x === 15 || y === 0) return shade([70, 74, 80], 0.95 + hash(x, y, 2681) * 0.06)
+      return (x + y) % 11 === 0 || (x + y) % 11 === 1 ? [222, 238, 246] : null
+    }),
+  // the meter's head (rows 0..6: a display, a coin slot), its post below
+  parking_meter: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 6) {
+        if (y >= 1 && y <= 2 && x >= 6 && x <= 10) return [150, 206, 160]
+        if (y === 4 && x === 8) return grey(20)
+        return shade([58, 62, 70], y === 0 ? 1.15 : 0.95 + hash(x, y, 2690) * 0.06)
+      }
+      return metalAt(x, y, [120, 124, 130], 2691)
+    }),
+  // a post box: a blue box (rows 1..8, its slot), on a dark post
+  mailbox_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 8) return grey(60 + hash(x, y, 2700) * 8)
+      if (y === 3 && x >= 6 && x <= 10) return grey(22)
+      if (y === 6 && x >= 7 && x <= 9) return [236, 236, 236]
+      return shade([52, 74, 138], y <= 1 ? 1.15 : 0.94 + hash(x, y, 2701) * 0.06)
+    }),
+  mailbox_side: (t: Tile) =>
+    t.each((x, y) => {
+      if (y >= 8) return grey(60 + hash(x, y, 2702) * 8)
+      if (y >= 2 && y <= 4 && x >= 10 && x <= 11) return [210, 46, 40]
+      return shade([52, 74, 138], y <= 1 ? 1.15 : 0.94 + hash(x, y, 2703) * 0.06)
+    }),
+  // a bollard: dark, a reflective band
+  bollard: (t: Tile) => t.each((x, y) => (y >= 6 && y <= 7 ? shade([236, 224, 120], 0.95 + hash(x, y, 2710) * 0.05) : shade([62, 64, 70], y === 4 ? 1.2 : 0.94 + hash(x, y, 2711) * 0.06))),
+  // a drinks machine: a red body, cans behind glass, buttons, a flap
+  vending_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (x >= 3 && x <= 10 && y >= 2 && y <= 11) {
+        if (y % 3 === 1) return grey(150)
+        return x % 2 === 1 ? shade(CANS[(x + y) % 4], y % 3 === 2 ? 1.05 : 0.9) : [30, 40, 50]
+      }
+      if (x >= 12 && x <= 13 && y >= 3 && y <= 7 && y % 2 === 1) return grey(220)
+      if (x >= 12 && x <= 13 && y === 9) return grey(24)
+      if (x >= 4 && x <= 9 && y >= 13 && y <= 14) return grey(y === 13 ? 40 : 28)
+      return shade([196, 40, 44], x <= 1 || x >= 14 ? 0.85 : 0.95 + hash(x, y, 2720) * 0.06)
+    }),
+  vending_side: (t: Tile) => t.each((x, y) => shade([190, 40, 44], y === 0 ? 1.12 : y === 15 ? 0.7 : 0.94 + hash(x, y, 2721) * 0.06)),
+  // a cash machine: a green header, a screen, keys, a card slot, the cash slot
+  atm_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 1) return shade([40, 140, 90], 0.95 + hash(x, y, 2730) * 0.06)
+      if (x >= 4 && x <= 11 && y >= 3 && y <= 7) return y === 4 && x >= 5 && x <= 9 ? [190, 226, 250] : [60, 110, 170]
+      if (x >= 4 && x <= 8 && y >= 9 && y <= 12) return (x + y) % 2 === 0 ? grey(70) : grey(206)
+      if (x >= 10 && x <= 12 && y === 10) return grey(28)
+      if (x >= 5 && x <= 10 && y === 14) return grey(24)
+      return metalAt(x, y, [176, 180, 186], 2731)
+    }),
+  // ---- garden
+  flowering_hedge: (t: Tile) =>
+    t.each((x, y) => {
+      const h = hash(x, y, 2740)
+      if (h > 0.92) return (x + y) % 3 === 0 ? [250, 236, 120] : [236, 140, 186]
+      if (h > 0.88) return [250, 250, 246]
+      return shade([70, 122, 50], 0.75 + fbm(x, y, 2741) * 0.4)
+    }),
+  pavers: (t: Tile) =>
+    t.each((x, y) => {
+      if (x % 8 === 7 || y % 8 === 7) return shade([122, 118, 110], 0.94 + hash(x, y, 2750) * 0.08)
+      const stone = (x >> 3) + (y >> 3) * 2
+      return shade([186, 176, 160], 0.88 + hash(stone, 1, 2751) * 0.14 + hash(x, y, 2752) * 0.05 + (x % 8 === 0 || y % 8 === 0 ? 0.05 : 0))
+    }),
+  stepping_stones: (t: Tile) =>
+    t.each((x, y) => {
+      for (const [cx, cy, r] of STEP_STONES) {
+        const d = Math.hypot(x + 0.5 - cx, y + 0.5 - cy)
+        if (d < r) return shade([176, 174, 168], (d > r - 1 ? 0.8 : 0.95) + hash(x, y, 2760) * 0.08)
+      }
+      return null
+    }),
+  bird_bath_top: (t: Tile) =>
+    t.each((x, y) => {
+      if (x >= 4 && x <= 11 && y >= 4 && y <= 11) return hash(x, y, 2770) > 0.9 ? [190, 226, 246] : shade([84, 148, 200], 0.92 + vnoise(x, y, 4, 2771) * 0.12)
+      return shade([176, 176, 174], 0.94 + hash(x, y, 2772) * 0.06)
+    }),
+  // a trellis: white wood lattice, a climbing rose
+  trellis: (t: Tile) =>
+    t.each((x, y) => {
+      const h = hash(x, y, 2780)
+      const slat = (x + y) % 6 === 0 || (x - y + 18) % 6 === 0
+      if ((slat || hash(x >> 1, y >> 1, 2781) > 0.72) && h > 0.8) return h > 0.95 ? [206, 40, 64] : shade([64, 128, 54], 0.85 + h * 0.2)
+      if (slat) return shade([226, 220, 206], 0.92 + hash(x, y, 2782) * 0.08)
+      return null
+    }),
+  // a garden gnome: a red hat (rows 3..6), a face (7..8), a white beard, a blue coat, a belt, boots
+  gnome_front: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 6) return shade([206, 40, 40], y === 6 ? 0.85 : 0.95 + hash(x, y, 2790) * 0.06)
+      if (y === 7) return x === 7 || x === 9 ? grey(30) : [240, 196, 160]
+      if (y === 8) return x === 8 ? [232, 148, 128] : [240, 196, 160]
+      if (y === 9 || (y <= 11 && x >= 7 && x <= 9)) return grey(238)
+      if (y === 13) return x === 8 ? [240, 200, 60] : [96, 62, 34]
+      if (y >= 14) return [70, 50, 40]
+      return shade([60, 90, 180], 0.95 + hash(x, y, 2791) * 0.06)
+    }),
+  gnome_side: (t: Tile) =>
+    t.each((x, y) => {
+      if (y <= 6) return shade([206, 40, 40], y === 6 ? 0.85 : 0.95 + hash(x, y, 2792) * 0.06)
+      if (y <= 8) return [240, 196, 160]
+      if (y === 9 && x >= 9) return grey(238)
+      if (y === 13) return [96, 62, 34]
+      if (y >= 14) return [70, 50, 40]
+      return shade([60, 90, 180], 0.95 + hash(x, y, 2793) * 0.06)
+    }),
+  gnome_top: (t: Tile) => t.each((x, y) => (inBox(x, y, 6, 6, 9, 9) ? shade([206, 40, 40], x + y === 15 ? 1.15 : 0.95) : shade([60, 90, 180], 0.95 + hash(x, y, 2794) * 0.06))),
+  // a house plant (crossed planes over its pot): broad leaves round a stem
+  house_plant: (t: Tile) =>
+    t.each((x, y) => {
+      for (const [cx, cy, rx, ry] of LEAVES) {
+        const d = Math.hypot((x + 0.5 - cx) / rx, (y + 0.5 - cy) / ry)
+        if (d < 1) return Math.abs(y + 0.5 - cy) < 0.5 && d < 0.8 ? [52, 104, 44] : shade([72, 150, 64], 1.1 - d * 0.3 + hash(x, y, 2800) * 0.06)
+      }
+      return (x === 7 || x === 8) && y >= 9 ? [58, 110, 46] : null
+    })
+})
+
+/**
+ * The cars (data/city.ts): per paint a top, doors, a wheel cell's side, the side windows, the front and
+ * back (each half: the left half of the car's front is _0); shared: the windscreen and the underside.
+ * Side faces of a car's lower cells: the body from row 0 to 11, wheels from row 7 down (u 3..12);
+ * cabin cells: the roof edge at row 5, the glass between, the belt at 14..15.
+ */
+function carTextures(): Record<string, (t: Tile) => void> {
+  const PAINTS: Record<string, Rgb> = {
+    red: [196, 32, 38],
+    blue: [36, 86, 196],
+    white: [232, 234, 236],
+    black: [36, 38, 44],
+    silver: [170, 176, 184],
+    green: [34, 132, 76],
+    taxi: [246, 194, 28],
+    police: [236, 238, 240]
+  }
+  const TYRE: Rgb = [26, 26, 28]
+  const CHROME: Rgb = [196, 202, 210]
+  const out: Record<string, (t: Tile) => void> = {}
+  for (const [car, paint] of Object.entries(PAINTS)) {
+    const at = (x: number, y: number): Rgb => {
+      // police: dark blue below the belt; taxi: a checker band
+      if (car === 'police' && y >= 5 && y <= 11) return shade([28, 50, 124], 0.95 + hash(x, y, 2001) * 0.05)
+      if (car === 'taxi' && (y === 6 || y === 7)) return ((x >> 1) + y) % 2 === 0 ? [30, 30, 32] : [240, 240, 236]
+      return shade(paint, (y <= 1 ? 1.08 : y >= 10 ? 0.82 : 0.96) + hash(x, y, 2002) * 0.05)
+    }
+    out[`car_${car}_top`] = t => t.each((x, y) => shade(paint, 1 + hash(x, y, 2003) * 0.05 + (y === 0 || y === 15 ? -0.08 : 0)))
+    out[`car_${car}_door`] = t =>
+      t.each((x, y) => {
+        if (y >= 12) return TYRE
+        if (x === 0) return shade(at(x, y), 0.6)
+        if (y === 3 && (x === 7 || x === 8)) return CHROME
+        return at(x, y)
+      })
+    out[`car_${car}_wheel`] = t =>
+      t.each((x, y) => {
+        if (inBox(x, y, 3, 7, 12, 15)) {
+          const d = Math.hypot(x - 7.5, y - 11.5)
+          if (d > 4.6) return [16, 16, 18]
+          if (d > 2.8) return TYRE
+          return d < 1 ? [110, 112, 118] : (x + y) % 2 === 0 ? CHROME : shade(CHROME, 0.8)
+        }
+        if (y >= 12) return TYRE
+        if (y === 6 && x >= 2 && x <= 13) return shade(at(x, y), 0.5)
+        return at(x, y)
+      })
+    out[`car_${car}_window`] = t =>
+      t.each((x, y) => {
+        if (y <= 4) {
+          // the police light bar's sides (red right, blue left) and the taxi sign's
+          if (car === 'police' && (y === 3 || y === 4)) return x < 8 ? [236, 40, 40] : [40, 96, 255]
+          if (car === 'taxi' && y >= 2) return y === 3 && x % 2 === 0 ? [30, 30, 32] : [250, 214, 50]
+          return shade(paint, 0.9)
+        }
+        if (y >= 7 && y <= 13 && x >= 2 && x <= 13) return x - y > -4 && x - y < -1 ? [92, 114, 136] : shade(GLASS_DARK, 0.95 + (13 - y) * 0.02)
+        return shade(paint, y >= 14 ? 0.85 : 1)
+      })
+    // the front: a headlight at the outer edge, the grille inside, a bumper, a plate at the middle
+    const front = (x: number, y: number): Rgb => {
+      if (y >= 12) return TYRE
+      if (y <= 1) return at(x, y)
+      if (y <= 5) {
+        if (x >= 10 && x <= 14) return x === 10 || x === 14 || y === 2 || y === 5 ? CHROME : [252, 250, 224]
+        if (x <= 8) return y === 3 || y === 5 ? shade(CHROME, 0.8) : [30, 32, 36]
+        return at(x, y)
+      }
+      if (y <= 8) return x <= 3 && y >= 7 ? (y === 7 && x === 1 ? [40, 40, 44] : [236, 236, 230]) : shade(at(x, y), 0.92)
+      if (y === 10 && (x === 12 || x === 13)) return [240, 240, 204]
+      return [40, 40, 44]
+    }
+    // the back: a tail light at the outer edge, a plate at the middle
+    const back = (x: number, y: number): Rgb => {
+      if (y >= 12) return TYRE
+      if (y <= 1) return at(x, y)
+      if (y <= 5) return x >= 1 && x <= 4 ? (y === 5 ? [244, 150, 30] : x === 1 || x === 4 || y === 2 ? [90, 12, 16] : [236, 36, 40]) : at(x, y)
+      if (y <= 8) return x >= 12 && y >= 6 ? (y === 7 && x === 14 ? [40, 40, 44] : [236, 236, 230]) : shade(at(x, y), 0.92)
+      if (y === 11 && x === 3) return [120, 120, 126]
+      return [40, 40, 44]
+    }
+    out[`car_${car}_front_0`] = t => t.each(front)
+    out[`car_${car}_front_1`] = t => t.each((x, y) => front(15 - x, y))
+    out[`car_${car}_back_0`] = t => t.each(back)
+    out[`car_${car}_back_1`] = t => t.each((x, y) => back(15 - x, y))
+  }
+  const screen = (x: number, y: number): Rgb => {
+    if (y <= 5 || y === 15) return [40, 42, 46]
+    return x - y > -3 && x - y < 1 ? [150, 176, 196] : mix([60, 86, 110], [90, 120, 146], (15 - y) / 10)
+  }
+  out.car_windscreen = t => t.each(screen)
+  // the police light bar's front (blue on the car's left, red on its right) and its top
+  out.car_police_windscreen = t => t.each((x, y) => (y === 3 || y === 4 ? (x < 8 ? [40, 96, 255] : [236, 40, 40]) : screen(x, y)))
+  out.car_police_roof = t => t.each((x, y) => (y >= 10 && y <= 13 ? (x < 8 ? [236, 40, 40] : [40, 96, 255]) : shade(PAINTS.police, 1 + hash(x, y, 2004) * 0.04)))
+  out.car_taxi_windscreen = t => t.each((x, y) => (y >= 2 && y <= 4 ? (y === 3 && x % 2 === 0 && x > 1 && x < 14 ? [30, 30, 32] : [250, 214, 50]) : screen(x, y)))
+  out.car_under = t => t.each((x, y) => shade([30, 30, 34], 0.9 + hash(x, y, 2005) * 0.1))
+  return out
+}
+
 /** paint a texture by name into a tile; false when it is not painted here (atlas.ts draws the rest) */
 export const paintTexture = (name: string, tile: Tile) => {
   const p = P[name]

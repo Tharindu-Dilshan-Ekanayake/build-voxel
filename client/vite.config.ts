@@ -1,3 +1,6 @@
+import { realpathSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { Plugin } from 'vite'
 
 /**
@@ -21,6 +24,10 @@ const localBloxityEnv = (): Plugin => ({
 })
 
 export default {
+  // the folder's real spelling (C:\ not c:\): started from a terminal that spells the drive in small
+  // letters, Windows' dev server otherwise loads some modules twice (/src/... and /@fs/C:/...), and two
+  // copies of a module never see each other's state (the Boxity SDK found by one, waited for by the other)
+  root: realpathSync.native(dirname(fileURLToPath(import.meta.url))),
   plugins: [localBloxityEnv()],
   // a new id per build: the painted block atlas kept on the device (voxel/atlasCache.ts) is for one build only
   define: { __BUILD__: JSON.stringify(Date.now().toString(36)) },

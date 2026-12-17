@@ -1,28 +1,30 @@
 /**
  * Day / night cycle shared by the server (mob spawning, burning, sleeping) and the browser (sky, light,
  * birdsong and crickets). time = seconds since the world started; 0 = the start of sunrise. One day
- * (DAY_LENGTH, 20 minutes):
+ * (DAY_LENGTH, 20 minutes): 10 minutes of day and 10 of night (the user, 2026-12-16), each counted from
+ * the sun on the horizon (half way through sunrise / sunset):
  *
  *   sunrise  0:00 -  0:45   (45 s: night to day)
- *   day      0:45 - 16:45   (16 minutes of full daylight: the rest of the day)
- *   sunset  16:45 - 17:30   (45 s: day to night)
- *   night   17:30 - 20:00   (2 minutes 30 s)
+ *   day      0:45 - 10:00   (9 minutes 15 s of full daylight)
+ *   sunset  10:00 - 10:45   (45 s: day to night)
+ *   night   10:45 - 20:00   (9 minutes 15 s)
  *
  * The sun crosses the horizon half way through sunrise and sunset. Nothing here jumps or bends
  * suddenly:
  * - daylight eases in and out (smootherstep: it starts and stops with no speed and no acceleration);
  * - the twilight glow swells from TWILIGHT_MARGIN s before a sunrise / sunset and fades out as long
  *   after it;
- * - the sun is slower by day than by night (the day is longer), and its speed changes gently over
- *   SPEED_EASE s either side of the horizon, so it never visibly speeds up or brakes as it rises or sets;
- * - the moon and the stars keep one calm pace of their own (moonAngle), so they do not race across the
- *   sky in the short night the way the sun races round below the world.
+ * - the sun has a day speed and a night speed (the same while day and night are as long), and a change
+ *   between them eases over SPEED_EASE s either side of the horizon, so it never visibly speeds up or
+ *   brakes as it rises or sets;
+ * - the moon and the stars keep one calm pace of their own (moonAngle).
  */
 import { DAY_LENGTH } from './constants.ts'
 
 export const SUNRISE_SECONDS = 45
 export const SUNSET_SECONDS = 45
-export const NIGHT_SECONDS = 150
+/** the sun is up as long as it is down: half a day from horizon to horizon */
+export const NIGHT_SECONDS = DAY_LENGTH / 2 - SUNSET_SECONDS / 2 - SUNRISE_SECONDS / 2
 /** day: the rest */
 export const DAY_SECONDS = DAY_LENGTH - SUNRISE_SECONDS - SUNSET_SECONDS - NIGHT_SECONDS
 /** when the sunset starts and ends (seconds into the day) */

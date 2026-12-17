@@ -83,6 +83,13 @@ export type EffectName =
   // an achievement reached (a bright two-note chime); a reward taken (a short rising fanfare)
   | 'achieve'
   | 'reward'
+  // funny sounds (the user, 2026-12-17): a jump's spring, flight up and down (a slide whistle), a hard
+  // landing's cartoon bonk, a player coming into the room
+  | 'boing'
+  | 'whee'
+  | 'whoop'
+  | 'bonk'
+  | 'bloop'
 
 const rng = (seed: number) => () => {
   seed = (seed * 1664525 + 1013904223) >>> 0
@@ -810,6 +817,61 @@ const RECIPES: Record<EffectName, (ctx: BaseAudioContext) => AudioBuffer> = {
       lp += 0.12 * (r() * 2 - 1 - lp)
       const voice = (Math.sin(phase) + 0.5 * Math.sin(phase * 2) + 0.3 * Math.sin(phase * 3)) * (0.8 + lp)
       return voice * Math.min(1, t / 0.01) * Math.exp(-t * 14)
+    })
+  },
+  // a cartoon spring: a twangy tone shooting up, then wobbling as it dies away
+  boing: ctx => {
+    let phase = 0
+    return make(ctx, 0.34, 0.45, 960, t => {
+      const f = 190 + 230 * (1 - Math.exp(-t * 28)) + 55 * Math.sin(TWO_PI * 17 * t) * Math.exp(-t * 5)
+      phase += (TWO_PI * f) / ctx.sampleRate
+      const env = Math.min(1, t / 0.005) * Math.exp(-t * 8)
+      return (Math.sin(phase) + 0.35 * Math.sin(phase * 2) + 0.15 * Math.sin(phase * 3)) * env
+    })
+  },
+  // a slide whistle going up (flight on): a breathy pipe gliding up with a little wobble
+  whee: ctx => {
+    let phase = 0
+    let lp = 0
+    return make(ctx, 0.5, 0.4, 961, (t, r) => {
+      const f = 520 * Math.pow(2.9, Math.min(1, t / 0.42)) * (1 + 0.012 * Math.sin(TWO_PI * 7 * t))
+      phase += (TWO_PI * f) / ctx.sampleRate
+      lp += 0.05 * (r() * 2 - 1 - lp)
+      const env = Math.min(1, t / 0.025) * Math.min(1, (0.5 - t) / 0.08)
+      return (Math.sin(phase) + 0.1 * Math.sin(phase * 2)) * env * (0.92 + lp * 1.5)
+    })
+  },
+  // the same whistle sliding down (flight off)
+  whoop: ctx => {
+    let phase = 0
+    let lp = 0
+    return make(ctx, 0.42, 0.4, 962, (t, r) => {
+      const f = 1450 * Math.pow(0.32, Math.min(1, t / 0.36)) * (1 + 0.012 * Math.sin(TWO_PI * 7 * t))
+      phase += (TWO_PI * f) / ctx.sampleRate
+      lp += 0.05 * (r() * 2 - 1 - lp)
+      const env = Math.min(1, t / 0.02) * Math.min(1, (0.42 - t) / 0.08)
+      return (Math.sin(phase) + 0.1 * Math.sin(phase * 2)) * env * (0.92 + lp * 1.5)
+    })
+  },
+  // a cartoon bonk (a hard landing): a hollow wooden tok and a "boink" dropping in pitch
+  bonk: ctx => {
+    let phase = 0
+    return make(ctx, 0.3, 0.55, 963, (t, r) => {
+      phase += (TWO_PI * (260 + 640 * Math.exp(-t * 22))) / ctx.sampleRate
+      const boink = (Math.sin(phase) + 0.3 * Math.sin(phase * 2.02)) * Math.min(1, t / 0.003) * Math.exp(-t * 11)
+      const tok = (Math.sin(TWO_PI * 1250 * t) * 0.6 + (r() * 2 - 1) * 0.5) * Math.exp(-t * 90)
+      return boink + tok
+    })
+  },
+  // a bubbly double bloop (someone came into the room)
+  bloop: ctx => {
+    let phase = 0
+    return make(ctx, 0.3, 0.4, 964, t => {
+      const second = t >= 0.12
+      const s = second ? t - 0.12 : t
+      const f = (second ? 420 : 300) + (second ? 700 : 500) * Math.min(1, s / 0.07)
+      phase += (TWO_PI * f) / ctx.sampleRate
+      return Math.sin(phase) * Math.min(1, s / 0.004) * Math.exp(-s * 22)
     })
   },
   achieve: ctx =>

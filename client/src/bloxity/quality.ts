@@ -11,6 +11,7 @@
  * Every visual feature asks this store before rendering.
  */
 import { isMobile } from '../utils'
+import { ROOM_SEATS } from '../../../server/src/sim/ground.ts'
 
 export type Quality = 'LOW' | 'MEDIUM' | 'HIGH'
 
@@ -43,8 +44,11 @@ export type QualityPreset = {
   meshMargin: number
   /**
    * how many nearby players get a fully dressed Boxity avatar (rest: boxes). Each avatar shares one
-   * skeleton between its body parts (6 used to upload their bones every frame): on a phone-speed CPU
-   * 4 avatars cost about 10 fps now instead of 30, so LOW shows the nearest 3
+   * skeleton between its body parts (6 used to upload their bones every frame). Build Ground seats 8: LOW
+   * and MEDIUM dress all the others too ("everyone with their real avatar, even on low graphics",
+   * 2026-12-16; never boxes, the user again, 2026-12-16), the far ones posed every 4th frame
+   * (remotePlayers.ts ANIMATE_FAR); a phone that cannot keep up poses them all every 4th frame for a
+   * while (avatarsSlow)
    */
   dressedAvatars: number
   /** grass, flowers, saplings and crops are drawn this far (blocks): see-through plants cost a weak GPU most */
@@ -67,8 +71,8 @@ export type QualityPreset = {
 }
 
 const PRESETS: Record<Quality, QualityPreset> = {
-  LOW: { name: 'LOW', dpr: 1, renderDistance: 4, maxDistance: 5, lodChunks: 3, meshMargin: 0.15, dressedAvatars: 3, plantDistance: 24, grass: false, flowers3d: false, avatarDistance: 16, regionRebuilds: 1 },
-  MEDIUM: { name: 'MEDIUM', dpr: 1.5, renderDistance: 6, maxDistance: 8, lodChunks: 4, meshMargin: 0.5, dressedAvatars: 6, plantDistance: 40, grass: false, flowers3d: true, avatarDistance: 28, regionRebuilds: 3 },
+  LOW: { name: 'LOW', dpr: 1, renderDistance: 4, maxDistance: 5, lodChunks: 3, meshMargin: 0.15, dressedAvatars: ROOM_SEATS - 1, plantDistance: 24, grass: false, flowers3d: false, avatarDistance: 16, regionRebuilds: 1 },
+  MEDIUM: { name: 'MEDIUM', dpr: 1.5, renderDistance: 6, maxDistance: 8, lodChunks: 4, meshMargin: 0.5, dressedAvatars: ROOM_SEATS - 1, plantDistance: 40, grass: false, flowers3d: true, avatarDistance: 28, regionRebuilds: 3 },
   HIGH: { name: 'HIGH', dpr: 2, renderDistance: 8, maxDistance: 8, lodChunks: 6, meshMargin: 0.5, dressedAvatars: 10, plantDistance: 64, grass: true, flowers3d: true, avatarDistance: 40, regionRebuilds: 8 }
 }
 
@@ -197,14 +201,17 @@ class QualityStore {
 
   /** the last seconds' FPS (smoothed) */
   fps = 60
-  /** LOW: dressed avatars are off until this time (ms): the phone had no frame time to spare */
-  private avatarsOffUntil = 0
+  /** LOW: the other players' avatars are posed sparingly until this time (ms): the phone had no frame time to spare */
+  private avatarsSlowUntil = 0
+
+  /** dressed avatars allowed (the preset's; the room's players keep their real avatars: never boxes for being slow) */
+  dressedNow = (_now: number) => this.current.dressedAvatars
 
   /**
-   * dressed avatars allowed right now. A phone (LOW) below 48 fps shows other players as boxes (with
-   * their names) for at least 30 s, and dresses them again only once it is back at 57 fps or more.
+   * A phone (LOW) below 48 fps poses every other player only every 4th frame (near ones too) for at least
+   * 30 s, until it is back at 57 fps or more: their real avatars stay, the work of moving them drops
    */
-  dressedNow = (now: number) => (this.current.name === 'LOW' && now < this.avatarsOffUntil ? 0 : this.current.dressedAvatars)
+  avatarsSlow = (now: number) => this.current.name === 'LOW' && now < this.avatarsSlowUntil
 
   /** Call once a second with the measured FPS: resolution, preset and distance follow it. */
   reportFps = (fps: number, now: number) => {
@@ -260,8 +267,8 @@ class QualityStore {
     // 4. the preset: a step down after 3 s under 45 fps (under 30: straight to LOW)
     this.fps = this.fps * 0.5 + fps * 0.5
     if (this.current.name === 'LOW') {
-      if (this.fps < 48) this.avatarsOffUntil = Math.max(this.avatarsOffUntil, now + 30000)
-      else if (this.fps < 57 && now < this.avatarsOffUntil) this.avatarsOffUntil = now + 5000
+      if (this.fps < 48) this.avatarsSlowUntil = Math.max(this.avatarsSlowUntil, now + 30000)
+      else if (this.fps < 57 && now < this.avatarsSlowUntil) this.avatarsSlowUntil = now + 5000
     }
     if (fps >= 45) {
       this.lowFpsSince = 0

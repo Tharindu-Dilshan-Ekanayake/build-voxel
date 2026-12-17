@@ -99,6 +99,12 @@ const EFFECT_VOLUME: Record<EffectName, number> = {
   isle_warn: 0.22,
   achieve: 0.22,
   reward: 0.24,
+  // funny sounds: the jump's spring is heard often, so it is soft
+  boing: 0.07,
+  whee: 0.11,
+  whoop: 0.11,
+  bonk: 0.17,
+  bloop: 0.13,
 }
 /** each creature's sound (by mob type); a hurt one sounds the same, higher */
 const MOB_SOUND: Record<number, EffectName> = { 0: 'groan', 1: 'rattle', 2: 'squelch', 3: 'moo', 4: 'oink', 5: 'baa', 6: 'cluck', 7: 'snort', 8: 'bark', 33: 'neigh', 34: 'meow', 9: 'chitter', 10: 'squelch', 11: 'squelch', 12: 'groan', 13: 'rattle', 14: 'crackle', 15: 'wail', 16: 'squelch', 17: 'squelch', 18: 'groan', 19: 'hmm', 20: 'groan', 21: 'grunt', 22: 'grunt', 23: 'grunt', 24: 'cackle', 25: 'roar', 26: 'hmm', 30: 'blink', 31: 'roar', 32: 'groan' }

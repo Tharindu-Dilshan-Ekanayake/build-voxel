@@ -6,14 +6,13 @@ import type { ChatLine } from '../../../server/src/sim/chat.ts'
 import type { IslandView, IsleList, IsleNews } from '../../../server/src/sim/oneblock.ts'
 import type { GameMode } from '../saves'
 import type { Difficulty } from '../../../server/src/sim/difficulty.ts'
-import type { DailyRecord, DailyState } from '../../../server/src/sim/daily.ts'
 import type { Job } from '../../../server/src/sim/jobs.ts'
 import RemotePlayers from './remotePlayers'
 import { WorldClock } from './clock'
 import { cleanSkyClock, newSkyClock, type SkyClock } from '../../../server/src/sim/skyclock.ts'
 import { boxity, HOSTING_ID } from '../bloxity'
 import { getBloxityEnv } from '../bloxity/env'
-import { localServerUrl, rememberWorld } from './api'
+import { localServerUrl, quickPlaySoon, rememberWorld } from './api'
 
 import type { InvOp, InvSnapshot } from '../../../server/src/sim/inventory.ts'
 
@@ -24,8 +23,37 @@ import type { InvOp, InvSnapshot } from '../../../server/src/sim/inventory.ts'
 const colyseusClient = async () => (await import('@colyseus/sdk')).Client
 export const preloadMultiplayer = () => void import('@colyseus/sdk').catch(() => {})
 
+/**
+ * The way in starts with the page (no title page: the game goes straight into a room). What the first
+ * join needs is asked for now, side by side, while the engine starts: the Colyseus code, this browser's
+ * guest key, Quick Play's pick (publicWay: the way in is Quick Play's) and, once the SDK is in, the
+ * matchmaker's endpoint. One after another once the boot was over, they took about 3 s on a phone on 4G.
+ */
+export const warmJoin = (publicWay: boolean) => {
+  preloadMultiplayer()
+  void boxity.guestKey()
+  if (publicWay) quickPlaySoon('plots')
+  // (Boxity's Join button, ?roomId=: that room is looked up in the directory instead)
+  if (HOSTING_ID && !new URLSearchParams(location.search).get('roomId'))
+    void boxity.ready.then(() => {
+      const sdk = boxity.sdk
+      if (!sdk) return
+      const endpoint = sdk.net.resolveEndpoint(HOSTING_ID)
+      endpoint.catch(() => {})
+      earlyEndpoint = { at: performance.now(), endpoint }
+    })
+}
+let earlyEndpoint: { at: number; endpoint: Promise<{ endpoint: string }> } | null = null
+/** (the SDK keeps a prefetched endpoint 60 s) */
+const EARLY_ENDPOINT_MS = 30_000
+/** the endpoint asked for early (taken once), if still fresh; null: resolve now */
+const takeEarlyEndpoint = () => {
+  const e = earlyEndpoint
+  earlyEndpoint = null
+  return e && performance.now() - e.at < EARLY_ENDPOINT_MS ? e.endpoint : null
+}
+
 /** the server's answer to 'hello': where we were, our stats, the world spawn */
-export type DailyMessage = DailyState & { rec?: DailyRecord | null; claimed?: boolean }
 
 export type Welcome = {
   pos: { x: number; y: number; z: number } | null
@@ -185,8 +213,6 @@ export default class Network {
   onSpell?: (kind: string, x: number, y: number, z: number) => void
   /** something this player did that their achievements count (the sim's word) */
   onFeat?: (kind: string, what: number | string) => void
-  /** the daily reward: the server's state for this account (and `rec` to mirror; `claimed` after a claim) */
-  onDaily?: (m: DailyMessage) => void
   /** Invite a friend: jade the server just put in this player's inventory */
   onReferJade?: (jade: number) => void
   /** Boxity events: what the live events set (sent on joining and on every change) */
@@ -217,6 +243,8 @@ export default class Network {
   onChunkEdits?: (buf: Uint8Array) => void
   /** connected again after a drop / sign-in: the world must be streamed again (edits may have changed) */
   onReattach?: (seed: number, gen: number) => void
+  /** someone else came into the room (a bloop: audio/effects.ts) */
+  onJoined?: () => void
 
   // furnace requests waiting for the server's reply
   private furnaceReplies = new Map<number, () => void>()
@@ -228,10 +256,8 @@ export default class Network {
   private clock = new WorldClock()
   /** the server's time in the last patch that changed it */
   private heardTime = NaN
-  /** the sky's clock as the server has it (Creative's sun / moon moves it; skyclock.ts) */
+  /** the sky's clock as the server has it (a night slept through moves it; skyclock.ts) */
   skyClock: SkyClock = newSkyClock()
-  /** the sky was moved (by: the player who asked, '' for none; night: where it is going; mine: we asked) */
-  onSky: ((by: string, night: boolean | null, mine: boolean) => void) | null = null
 
   lastSend = 0
   /**
@@ -260,6 +286,8 @@ export default class Network {
 
   /** this tab's guest secret (bloxity guestKey: a guest's progress comes back next visit); '' none */
   private guestKey = ''
+  /** the page's ?roomId= was tried (its first join) */
+  private roomIdUsed = false
 
   private joinOptions() {
     const guest = boxity.getGuest()
@@ -291,7 +319,9 @@ export default class Network {
     let attempt = 0
     for (;;) {
       try {
-        const { endpoint } = await sdk.net.resolveEndpoint(HOSTING_ID)
+        // (the first: asked for as the page started, warmJoin; if that failed, asked again now)
+        const early = takeEarlyEndpoint()
+        const { endpoint } = await (early ? early.catch(() => sdk.net.resolveEndpoint(HOSTING_ID)) : sdk.net.resolveEndpoint(HOSTING_ID))
         this.relayRoomId = endpoint.split('/').pop() || ''
         const client = new (await colyseusClient())(endpoint)
         // 1 world = 1 room: joinOrCreate finds the world's live room or opens it; a new world is a create
@@ -334,12 +364,18 @@ export default class Network {
    * WorldBusyError; false = one try (the busy panel runs its own retries).
    */
   join = async (target: WorldTarget = {}, retryBusy = true): Promise<WorldSnapshot> => {
+    // the matchmaker and the player's identity are the SDK's: it may still be on its way (the menu waits
+    // for it 1.5 s at most, main.ts)
+    await boxity.ready
     this.target = target.create ? target : { worldId: target.worldId && WORLD_ID_RE.test(target.worldId) ? target.worldId : defaultWorld(), invite: target.invite, visit: target.visit }
     this.guestKey = await boxity.guestKey()
     const options = this.joinOptions()
     let room: Room | null = null
 
-    const wantedRoom = new URLSearchParams(location.search).get('roomId')
+    // Boxity's Join button / an invite link (?roomId=): that room, on the page's first join only (after
+    // leaving it, Play or Play Alone must not land in it again)
+    const wantedRoom = this.roomIdUsed || target.create ? null : new URLSearchParams(location.search).get('roomId')
+    this.roomIdUsed = true
     if (wantedRoom) {
       try {
         room = await this.joinByRoomId(wantedRoom, options)
@@ -414,6 +450,15 @@ export default class Network {
   }
 
   private async attach(room: Room, token: string | null) {
+    // no SDK auto-reconnect: the server keeps no seat for a dropped player (no allowReconnection), so its
+    // 15 tries only held the leave back about a minute on a frozen screen. A drop goes to onLeave at once:
+    // a rejoin on the platform (rejoinAfterDrop), else the connect screen (ui)
+    room.reconnection.enabled = false
+    // ask for our saved position / stats / inventory now, right behind the join's acknowledgement (the SDK
+    // sent it before join resolved): the server answers right after the first full state, not one more
+    // round trip later (about 0.3 s on a phone on 4G). Its answers come after that state, and the handlers
+    // below are in place by then: they are added as soon as the state is in, before the next message
+    room.send('hello', {})
     // the first full state arrives just after join resolves
     await new Promise<void>(resolve => {
       if (room.state && room.state.seed) resolve()
@@ -451,7 +496,6 @@ export default class Network {
     room.onMessage('star', (m: { kind: 'fall' | 'claim'; x: number; y: number; z: number; who: string | null }) => this.onStar?.(m.kind, m.x, m.y, m.z, m.who === null ? null : m.who === room.sessionId ? 'me' : m.who))
     room.onMessage('spell', (m: { k: string; x: number; y: number; z: number }) => this.onSpell?.(m.k, m.x, m.y, m.z))
     room.onMessage('feat', (m: { kind: string; what: number | string }) => this.onFeat?.(m.kind, m.what))
-    room.onMessage('daily', (m: DailyMessage) => this.onDaily?.(m))
     room.onMessage('refer_jade', (m: { jade?: unknown }) => {
       if (typeof m?.jade === 'number' && m.jade > 0) this.onReferJade?.(m.jade)
     })
@@ -484,14 +528,11 @@ export default class Network {
       else if (w && 'isle' in w) this.onIsland?.(w.isle ?? null, null)
     })
     this.onAttach?.()
-    // the plain clock until the world says otherwise (a Creative sky comes with the hello)
+    // the plain clock until the world says otherwise (a moved sky comes with the hello)
     this.skyClock = newSkyClock()
-    room.onMessage('sky', (m: { by?: unknown; sid?: unknown; night?: unknown }) => {
-      this.skyClock = cleanSkyClock(m)
-      this.onSky?.(typeof m?.by === 'string' ? m.by : '', typeof m?.night === 'boolean' ? m.night : null, m?.sid === room.sessionId)
+    room.onMessage('sky', (m: unknown) => {
+      this.skyClock = cleanSkyClock(m, this.worldTime)
     })
-    // handlers are in place: now ask for our saved position / stats / inventory
-    room.send('hello', {})
     this.heardTime = room.state.time ?? 0
     this.clock.reset(this.heardTime, performance.now())
     room.onStateChange(state => {
@@ -510,7 +551,11 @@ export default class Network {
     room.onMessage('roster', (m: { names?: string[] }) => {
       for (const n of m.names ?? []) boxity.playerInRoom(n)
     })
-    room.onMessage('joined', (m: { username?: string }) => m.username && boxity.playerJoined(m.username))
+    room.onMessage('joined', (m: { username?: string }) => {
+      if (!m.username) return
+      boxity.playerJoined(m.username)
+      this.onJoined?.()
+    })
     // world chat (T): every line in this world, own ones too (the server cleans them)
     room.onMessage('chat', (m: ChatLine) => this.onChat?.(m, m.from === room.sessionId))
     room.onMessage('afk_warn', (m: { seconds?: number }) => this.onAfkWarn?.(m.seconds ?? 60))
@@ -714,19 +759,9 @@ export default class Network {
     this.room?.send('job', { seq, mobId, op })
   }
 
-  /** today's daily gift (the day: a guest's own count; an account's record is the server's) */
-  sendDaily = (seq: number, day: number) => {
-    this.room?.send('daily_claim', { seq, day })
-  }
-
   /** Invite a friend: ask the world for the jade waiting (a friend's code just entered) */
   sendReferClaim = () => {
     this.room?.send('refer_claim')
-  }
-
-  /** Creative's sun / moon: ask the world for the night (held) or the morning */
-  sendSky = (night: boolean) => {
-    this.room?.send('sky', { night })
   }
 
   /** right-click on a mob (feed, tame, shear, sit) */

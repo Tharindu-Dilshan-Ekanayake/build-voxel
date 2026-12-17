@@ -33,7 +33,6 @@ import {
   type WorldSummary
 } from './types.ts'
 import { worldDifficultyOf, worldModeOf } from './types.ts'
-import { cleanDaily, type DailyRecord } from '../sim/daily.ts'
 
 type ChunkDoc = { _id: string; w: string; x: number; z: number; e: Binary }
 type ChestDoc = { _id: string; w: string; k: string; s: unknown[] }
@@ -95,7 +94,7 @@ const binaryOf = (u: Uint8Array) => new Binary(Buffer.from(u.buffer, u.byteOffse
 const dataAtOf = (d: Pick<SaveDoc, 'deleted' | 'dataAt' | 'updatedAt'>) => (d.deleted ? d.updatedAt : (d.dataAt ?? d.updatedAt))
 const saveItemOf = (d: SaveDoc): AccountSaveItem => ({ id: d.i, meta: d.meta, updatedAt: d.updatedAt, dataAt: dataAtOf(d), size: d.size, ...(d.deleted ? { deleted: true } : {}) })
 /** fc: friend code; fby: the account whose code this one entered; ffr: friends who entered fc; fow / fpd: jade owed / handed out */
-type AccountDoc = { _id: string; daily?: DailyRecord; gx?: Date; fc?: string; fby?: string; ffr?: number; fow?: number; fpd?: number }
+type AccountDoc = { _id: string; gx?: Date; fc?: string; fby?: string; ffr?: number; fow?: number; fpd?: number }
 const DUPLICATE = 11000
 const isDuplicate = (e: unknown) => (e as { code?: number })?.code === DUPLICATE
 type QueueDoc = { _id: string; w: string; k: string; member: boolean; since: number; seen: number; offerUntil: number }
@@ -444,15 +443,6 @@ export class MongoStore implements Store {
 
   async queueRemove(worldId: string, key: string) {
     await this.queue.deleteOne({ _id: `${worldId}:${key}` })
-  }
-
-  async loadDaily(key: string) {
-    const d = await this.accounts.findOne({ _id: key }, { projection: { daily: 1 } })
-    return cleanDaily(d?.daily)
-  }
-
-  async saveDaily(key: string, rec: DailyRecord) {
-    await this.accounts.updateOne({ _id: key }, { $set: { daily: rec, ...keepFor(key) } }, { upsert: true })
   }
 
   async friendInfo(key: string): Promise<FriendInfo> {

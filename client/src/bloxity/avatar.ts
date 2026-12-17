@@ -14,8 +14,8 @@
  * and textures are cached by URL; no allocation in per-frame code.
  */
 import * as THREE from 'three'
-import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader'
-import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader'
+import type { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader'
+import type { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader'
 import * as SkeletonUtilsModule from 'three/examples/jsm/utils/SkeletonUtils'
 
 // the r137 typings declare a namespace, the runtime exports `clone` directly
@@ -35,8 +35,26 @@ export const isEquippedId = (id: unknown): id is string =>
 
 // ---------------------------------------------------------------- caches
 
-const gltfLoader = new GLTFLoader()
-const objLoader = new OBJLoader()
+/**
+ * The model loaders (~50 KB): a chunk of their own, fetched just after the menu shows (main.ts:
+ * preloadAvatarLoaders) or when the first avatar is built, not in the code that loads before the menu.
+ */
+type Loaders = { GLTFLoader: typeof GLTFLoader; gltf: GLTFLoader; obj: OBJLoader }
+let loadersPromise: Promise<Loaders> | null = null
+const loaders = () => {
+  if (!loadersPromise) {
+    loadersPromise = Promise.all([import('three/examples/jsm/loaders/GLTFLoader'), import('three/examples/jsm/loaders/OBJLoader')]).then(([g, o]) => ({
+      GLTFLoader: g.GLTFLoader,
+      gltf: new g.GLTFLoader(),
+      obj: new o.OBJLoader()
+    }))
+    // (the chunk did not come: the next avatar asks again)
+    loadersPromise.catch(() => (loadersPromise = null))
+  }
+  return loadersPromise
+}
+/** fetch the loaders ahead (after the menu shows): the first avatar does not wait for them */
+export const preloadAvatarLoaders = () => void loaders().catch(() => {})
 const textureLoader = new THREE.TextureLoader()
 
 /** an item as held: its mesh (shared geometry and material, from the first-person hand's cache) */
@@ -79,7 +97,7 @@ let baseBindPos: Map<string, THREE.Vector3> = new Map()
 
 const loadBase = () => {
   if (!basePromise) {
-    basePromise = gltfLoader.loadAsync(`${avatarCdn()}/player.glb`).then(gltf => {
+    basePromise = loaders().then(l => l.gltf.loadAsync(`${avatarCdn()}/player.glb`)).then(gltf => {
       const model = gltf.scene
       model.updateMatrixWorld(true)
       const modelInverse = model.matrixWorld.clone().invert()
@@ -131,7 +149,7 @@ const lru = <V>(map: Map<string, V>, key: string, make: () => V): V => {
 
 const loadObj = (url: string) =>
   lru(objCache, url, () => {
-    const p = objLoader.loadAsync(url)
+    const p = loaders().then(l => l.obj.loadAsync(url))
     p.catch(() => objCache.delete(url))
     return p
   })
@@ -146,7 +164,7 @@ const loadTexture = (url: string) =>
 
 const loadGlb = (url: string) =>
   lru(glbCache, url, () => {
-    const p = gltfLoader.loadAsync(url)
+    const p = loaders().then(l => l.gltf.loadAsync(url))
     p.catch(() => glbCache.delete(url))
     return p
   })
@@ -176,6 +194,22 @@ export const loadEmotes = async (apiUrl: string) => {
 }
 
 export const getEmoteClip = (id: string) => emoteClips.get(id) ?? null
+
+// ---------------------------------------------------------------- walks (Boxity walking animations)
+
+/** a walk's clip by its id (getWalkById, asked once per id); null: the game's own walk (unknown id, a failed fetch) */
+const walkClips = new Map<string, Promise<EmoteClip | null>>()
+const walkClipOf = (id: string): Promise<EmoteClip | null> => {
+  let p = walkClips.get(id)
+  if (!p) {
+    const avatar = window.Legion?.SDK?.avatar
+    p = (avatar?.getWalkById ? avatar.getWalkById(id) : Promise.resolve(null)).then(w => (w?.clip?.tracks ? w.clip : null)).catch(() => null)
+    walkClips.set(id, p)
+  }
+  return p
+}
+/** the walking speed a walk clip is authored at (one stride a second; blocks / s: the game's own walk speed) */
+const WALK_SPEED = 4.3
 
 const BLEND_IN = 0.1
 const _eul = new THREE.Euler(0, 0, 0, 'XYZ')
@@ -217,9 +251,24 @@ class EmotePlayer {
     let t = elapsed
     if (clip.loop) t = elapsed % len
     else if (t > len) t = len
-    const blend = Math.min(1, elapsed / BLEND_IN)
+    this.pose(clip, t, Math.min(1, elapsed / BLEND_IN), false)
+  }
 
+  /** every bone back to its bind pose (a walk ended: the bones it moved and the game does not) */
+  reset() {
+    for (const [name, bone] of this.bones) {
+      const b = this.bind.get(name)
+      if (b) bone.quaternion.copy(b)
+    }
+  }
+
+  /**
+   * The clip's pose at `t` s on the bones, `blend` of the way from where they are. A walk keeps the head's
+   * look (Neck1) and, while the arms are busy (a swing, a bow, eating, a shield), the arms.
+   */
+  pose(clip: EmoteClip, t: number, blend: number, walk: boolean, armsBusy = false) {
     for (const name in clip.tracks) {
+      if (walk && (name === 'Neck1' || (armsBusy && name.startsWith('Arm')))) continue
       const bone = this.bones.get(name)
       const bind = this.bind.get(name)
       if (!bone || !bind) continue
@@ -300,6 +349,48 @@ const PART_SLOT: Record<string, { dir: string; suffix: string; field: string }> 
   leg_R: { dir: 'legs', suffix: '_R', field: 'legRId' },
   torso: { dir: 'torso', suffix: '', field: 'torsoId' }
 }
+// ------------------------------------------------------------ shader warm-up
+
+/**
+ * The avatars' kinds of material, made once and kept: they hold their compiled shaders (three throws a
+ * shader away when the last material using it is disposed, so these are never disposed).
+ */
+let warmKit: THREE.Group | null = null
+
+/**
+ * Meshes for compiling the avatars' shaders while a world is entered: put in the scene for the terrain's
+ * warm-up (one renderer.compile for all). A dressed player's first skin otherwise compiled its shader
+ * mid-play, the first time someone came near: a 100 ms stall on a phone. Covers the shapes three tells
+ * apart: a skinned body with its skin (one texture), clothes and hats cut out of their texture (alpha
+ * test, both sides) on a skinned or a rigid mesh, and the first-person arm (a rigid mesh with the skin,
+ * no fog, in the transparent list: hand/index.ts; 'transparent' is part of three's shader key).
+ * (On the rare GPU without float vertex textures the skinned shaders depend on the rig's bone count, so
+ * they may still compile on first sight.)
+ */
+export const avatarWarmKit = () => {
+  if (!warmKit) {
+    const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+    const skin = new THREE.MeshLambertMaterial({ map: tex })
+    const cut = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide })
+    const arm = new THREE.MeshLambertMaterial({ map: tex, fog: false, transparent: true })
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(9, 3))
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(9, 3))
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(6, 2))
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(12, 4))
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(12, 4))
+    const skeleton = new THREE.Skeleton([new THREE.Bone()])
+    warmKit = new THREE.Group()
+    for (const m of [skin, cut]) {
+      const s = new THREE.SkinnedMesh(g, m)
+      s.bind(skeleton)
+      warmKit.add(s, new THREE.Mesh(g, m))
+    }
+    warmKit.add(new THREE.Mesh(g, arm))
+  }
+  return warmKit
+}
+
 // ------------------------------------------------------------ one draw per texture
 
 /** layer 0 off: an original part the merged mesh draws instead (its own `visible` stays the owner's) */
@@ -311,6 +402,26 @@ type Part = THREE.SkinnedMesh & { material: THREE.Material }
 const looksKey = (m: THREE.Material) => {
   const map = (m as THREE.MeshLambertMaterial).map
   return m.type + ':' + (map ? map.id : 0) + ':' + m.alphaTest + ':' + m.side + ':' + m.transparent + ':' + ((m as THREE.MeshLambertMaterial).color?.getHex() ?? 0)
+}
+
+/**
+ * one attribute of a part into the merged array from vertex v0: a block copy when the attribute is its
+ * own plain array (the usual case; per-vertex getX calls made a merge cost 10+ ms on a phone), else
+ * value by value (raw values both ways, as getX gives them)
+ */
+const copyAttr = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, out: Float32Array | Uint16Array, v0: number, size: number) => {
+  const n = a.count
+  if (!(a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute && a.itemSize === size && a.array.length === n * size) {
+    out.set(a.array, v0 * size)
+    return
+  }
+  for (let i = 0; i < n; i++) {
+    const o = (v0 + i) * size
+    out[o] = a.getX(i)
+    if (size > 1) out[o + 1] = a.getY(i)
+    if (size > 2) out[o + 2] = a.getZ(i)
+    if (size > 3) out[o + 3] = a.getW(i)
+  }
 }
 
 /** the parts' shapes (rest pose) in one geometry: position, normal, uv, skin indices and weights */
@@ -333,30 +444,13 @@ const mergeParts = (parts: Part[]) => {
   for (const p of parts) {
     const g = p.geometry
     const P = g.getAttribute('position')
-    const N = g.getAttribute('normal')
-    const U = g.getAttribute('uv')
-    const SI = g.getAttribute('skinIndex')
-    const SW = g.getAttribute('skinWeight')
-    for (let i = 0; i < P.count; i++) {
-      const v = v0 + i
-      pos[v * 3] = P.getX(i)
-      pos[v * 3 + 1] = P.getY(i)
-      pos[v * 3 + 2] = P.getZ(i)
-      nor[v * 3] = N.getX(i)
-      nor[v * 3 + 1] = N.getY(i)
-      nor[v * 3 + 2] = N.getZ(i)
-      uv[v * 2] = U.getX(i)
-      uv[v * 2 + 1] = U.getY(i)
-      si[v * 4] = SI.getX(i)
-      si[v * 4 + 1] = SI.getY(i)
-      si[v * 4 + 2] = SI.getZ(i)
-      si[v * 4 + 3] = SI.getW(i)
-      sw[v * 4] = SW.getX(i)
-      sw[v * 4 + 1] = SW.getY(i)
-      sw[v * 4 + 2] = SW.getZ(i)
-      sw[v * 4 + 3] = SW.getW(i)
-    }
-    if (g.index) for (let k = 0; k < g.index.count; k++) index[i0 + k] = g.index.getX(k) + v0
+    copyAttr(P, pos, v0, 3)
+    copyAttr(g.getAttribute('normal'), nor, v0, 3)
+    copyAttr(g.getAttribute('uv'), uv, v0, 2)
+    copyAttr(g.getAttribute('skinIndex'), si, v0, 4)
+    copyAttr(g.getAttribute('skinWeight'), sw, v0, 4)
+    const src = g.index ? g.index.array : null
+    if (src) for (let k = 0; k < src.length; k++) index[i0 + k] = src[k] + v0
     else for (let k = 0; k < P.count; k++) index[i0 + k] = v0 + k
     i0 += g.index ? g.index.count : P.count
     v0 += P.count
@@ -391,11 +485,21 @@ const CS = 0.8
 /** hurt: green and blue down to this, and a red glow (seen in the dark too) */
 const HURT_GB = 0.42
 const HURT_GLOW = 0.3
+/**
+ * the frame time of the last merge any avatar made: one merge a frame. A new avatar's rig, its merge
+ * and its first draw (geometry and material set-up on the GPU) in one frame were a 60+ ms frame on a
+ * phone; now each is a frame of its own, and two players arriving together do not add up
+ */
+let mergedAt = -1
 
 export class RemoteAvatar {
   root: THREE.Group
   model: THREE.Group | null = null
   private holder = new THREE.Group()
+  /** the rig is drawn (built, merged once, shown the frame after): till then the player is a box */
+  get drawn() {
+    return !!this.model && this.holder.visible
+  }
   private disposed = false
   private revision = 0
   private look: Look | null = null
@@ -406,6 +510,13 @@ export class RemoteAvatar {
   private bind = new Map<string, THREE.Quaternion>()
   private boneRest = new Map<string, { p: THREE.Vector3; q: THREE.Quaternion; s: THREE.Vector3 }>()
   private emote: EmotePlayer | null = null
+  /** the player's Boxity walk (walkId), played instead of the game's walk while walking (not sprinting) */
+  private walker: EmotePlayer | null = null
+  private walkId = ''
+  private walkClip: EmoteClip | null = null
+  /** where in the walk clip (s), and how long it has played (its blend in) */
+  private walkT = 0
+  private walkFor = 0
   private skeleton: THREE.Skeleton | null = null
   private partMeshes: Record<string, THREE.SkinnedMesh> = {}
   private origGeos: Record<string, THREE.BufferGeometry> = {}
@@ -487,21 +598,46 @@ export class RemoteAvatar {
       JSON.stringify(this.look.proportions) === JSON.stringify(next.proportions)
     this.look = next
     if (same) return
+    // the walk (ids only; its clip asked from Boxity once per id)
+    const walkId = isEquippedId(next.equipped.walkId) ? next.equipped.walkId : ''
+    if (walkId !== this.walkId) {
+      this.walkId = walkId
+      this.walkClip = null
+      if (walkId) void walkClipOf(walkId).then(c => this.walkId === walkId && (this.walkClip = c))
+    }
     // a new look: measure the top again soon (once the parts are on)
     this.topAt = -1e9
     void this.apply(next, ++this.revision)
   }
 
+  /**
+   * the look could not go on yet (the SDK still on its way, the base model did not load): tried again a
+   * little later (2 s, then longer, at most 30 s), so the player never stays a box for good
+   */
+  private retryLater(rev: number) {
+    if (this.retryTimer || this.disposed || rev !== this.revision) return
+    this.retryMs = Math.min(30000, this.retryMs * 2)
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = 0
+      if (this.disposed || rev !== this.revision || !this.look) return
+      void this.apply(this.look, ++this.revision)
+    }, this.retryMs)
+  }
+  private retryTimer: ReturnType<typeof setTimeout> | 0 = 0
+  private retryMs = 1000
+
   private async apply(look: Look, rev: number) {
     const s = sdk()
-    if (!s || this.disposed) return
+    if (this.disposed) return
+    if (!s) return this.retryLater(rev)
     const characterId = look.equipped.characterId
     const custom = isEquippedId(characterId) ? characterId : null
 
     // custom character: its own GLB instead of player.glb
     if (custom !== this.customCharacterId || !this.model) {
       await this.buildRig(custom, rev)
-      if (rev !== this.revision || this.disposed || !this.model) return
+      if (rev !== this.revision || this.disposed) return
+      if (!this.model) return this.retryLater(rev)
     }
 
     if (!custom) {
@@ -514,7 +650,7 @@ export class RemoteAvatar {
         } else {
           const handle = await s.character.dress({
             THREE,
-            GLTFLoader,
+            GLTFLoader: (await loaders()).GLTFLoader,
             root: this.model,
             outfitKey: key
           })
@@ -581,6 +717,9 @@ export class RemoteAvatar {
     this.customCharacterId = customId
     this.model = scene
     this.holder.add(scene)
+    // hidden till its parts are merged (update): not built, merged and drawn all in one frame
+    this.holder.visible = false
+    this.mergeAt = -1e9
 
     scene.traverse(c => {
       const b = c as THREE.Bone
@@ -608,6 +747,7 @@ export class RemoteAvatar {
     if (this.skeleton) this.shareSkeleton(scene, this.skeleton)
     if (this.skeleton && !this.character) this.patchSkeleton(this.skeleton)
     this.emote = new EmotePlayer(this.bones, this.bind)
+    this.walker = new EmotePlayer(this.bones, this.bind)
     this.preparePose(scene)
     // the custom character gets its own texture, nothing else
     if (this.character?.textureUrl) {
@@ -942,10 +1082,10 @@ export class RemoteAvatar {
   /** Called every frame by RemotePlayers. `moving` stops a running emote. */
   update(now: number, moving: boolean) {
     if (!this.model) return
-    if (now - this.mergeAt > 500) {
+    if (now - this.mergeAt > 500 && now !== mergedAt) {
       this.mergeAt = now
-      this.remerge()
-    }
+      if (this.remerge()) mergedAt = now
+    } else if (!this.holder.visible && now !== this.mergeAt) this.holder.visible = true
     if (this.emote) {
       if (moving && this.emote.clip) {
         this.emote.stop()
@@ -1117,7 +1257,13 @@ export class RemoteAvatar {
     this.walkAmp += (Math.min(1, st.speed / 4.3) - this.walkAmp) * k
     this.walkPhase = (this.walkPhase + dt * st.speed * 2.6) % (Math.PI * 2)
     const sprint = st.act & ACT_SPRINT ? 1.25 : 1
-    const leg = Math.sin(this.walkPhase) * 0.75 * this.walkAmp * sprint
+    // the player's Boxity walk while walking (the game's own run, idle, sitting and jumps stay)
+    const walk = this.walker && this.walkClip && st.speed > 0.5 && !(st.act & (ACT_SPRINT | ACT_SIT)) ? this.walkClip : null
+    if (!walk && this.walkFor > 0) {
+      this.walkFor = 0
+      this.walker?.reset()
+    }
+    const leg = walk ? 0 : Math.sin(this.walkPhase) * 0.75 * this.walkAmp * sprint
     if (st.swing !== this.lastSwing) {
       if (this.lastSwing >= 0) this.swingT = 0
       this.lastSwing = st.swing
@@ -1162,6 +1308,13 @@ export class RemoteAvatar {
     rz += sw * 0.4
     this.turn('ArmR1', rx, rz)
     this.turn('ArmL1', lx, lz)
+    if (walk && this.walker) {
+      // played at the speed walked: one stride a second at the walk speed
+      const len = walk.len > 0 ? walk.len : 1
+      this.walkT = (this.walkT + (dt * st.speed) / WALK_SPEED) % len
+      this.walkFor += dt
+      this.walker.pose(walk, this.walkT, Math.min(1, this.walkFor / BLEND_IN), true, sw > 0 || (st.act & (ACT_BOW | ACT_EAT | ACT_GUARD)) !== 0)
+    }
   }
 
   // ------------------------------------------------------------ emotes
@@ -1184,16 +1337,17 @@ export class RemoteAvatar {
    * stay, out of the camera's layer, for whoever dresses them: the Boxity SDK or the manual path).
    * Checked twice a second; rebuilt only when a part, its shape, material or visibility changed.
    */
+  /** true when the merged meshes were made again */
   private remerge() {
     const model = this.model
-    if (!model) return
+    if (!model) return false
     const parts: Part[] = []
     model.traverse(o => {
       if (mergeable(o) && !this.merged.includes(o)) parts.push(o)
     })
     let key = ''
     for (const p of parts) key += p.id + ':' + p.geometry.id + ':' + looksKey(p.material) + ':' + p.skeleton.uuid + ':' + (p.parent?.id ?? 0) + ';'
-    if (key === this.mergeKey) return
+    if (key === this.mergeKey) return false
     this.mergeKey = key
     this.unmerge()
     // groups: same look, skeleton, parent, bind matrix and place
@@ -1223,6 +1377,7 @@ export class RemoteAvatar {
       }
       this.merged.push(mesh)
     }
+    return true
   }
 
   private unmerge() {
@@ -1252,6 +1407,7 @@ export class RemoteAvatar {
     this.partMeshes = {}
     this.origGeos = {}
     this.emote = null
+    this.walker = null
     this.manual = false
   }
 
@@ -1266,6 +1422,8 @@ export class RemoteAvatar {
 
   dispose() {
     this.disposed = true
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = 0
     this.revision++
     this.teardownRig()
     this.root.remove(this.holder)

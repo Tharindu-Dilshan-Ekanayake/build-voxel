@@ -3,7 +3,7 @@ import { uploadFirst } from '../utils'
 import { BLOCK_DEFS, FACE_TILES, RENDER, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE } from '../../../server/src/sim/blocks.ts'
 import { RENDER_CACTUS, RENDER_CUBE } from '../../../server/src/sim/content/ids.ts'
 import { atlasTexture } from '../voxel/atlas'
-import { ATLAS_TILES } from '../voxel/mesher'
+import { ATLAS_TILES } from '../voxel/atlasTiles'
 import { terrainUniforms } from '../voxel/material'
 import { quality } from '../bloxity/quality'
 

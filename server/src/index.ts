@@ -12,6 +12,7 @@ import { onlineEndpoints } from './api/online.ts'
 import { saveEndpoints } from './api/saves.ts'
 import { referEndpoints } from './api/refer.ts'
 import { knobEndpoints, startEvents } from './events.ts'
+import { installRoomReporter } from './legion-room-reporter.ts'
 import { checkContent, contentSummary } from './sim/checkContent.ts'
 import {
   BLOXITY_API_URL,
@@ -96,4 +97,6 @@ listen(server, port).then(() => {
   )
   // Boxity game events: declare the knobs, then follow the live values (nothing without the Boxity env)
   startEvents()
+  // Boxity's Open Rooms list on the game page (no-op outside a Legion deployment)
+  installRoomReporter()
 })

@@ -11,6 +11,8 @@ export const bootStep = (text: string, percent: number) => {
   if (timer) clearInterval(timer)
   ;(b.querySelector('.step') as HTMLElement).textContent = text
   ;(b.querySelector('.bar > div') as HTMLElement).style.width = `${percent}%`
+  // the fort builds up as far as the bar (index.html .fort)
+  b.style.setProperty('--p', `${percent}%`)
 }
 
 /**

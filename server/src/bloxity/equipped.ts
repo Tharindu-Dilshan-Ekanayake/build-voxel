@@ -27,7 +27,8 @@ export const EQUIPPED_FIELDS = [
   'pantsId',
   'shirtId',
   'makeupId',
-  'characterId'
+  'characterId',
+  'walkId'
 ] as const
 
 const ID_RE = /^[A-Za-z0-9_\-]{1,64}$/

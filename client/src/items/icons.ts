@@ -557,13 +557,7 @@ const drawIcons = (): Record<string, LazyIcon> => {
     ]),
     // a stretched hide with notched edges
     leather: render([{ shape: poly([[2, 4], [5, 2], [8, 3.5], [11, 2], [14, 4], [12.8, 8], [14.5, 12], [11, 14], [8, 12.5], [5, 14], [1.5, 12], [3.2, 8]]), pal: LEATHER }]),
-    // a bed seen from the side: head board, pillow, red blanket, legs
-    bed: render([
-      { shape: any(poly([[1, 11], [15, 11], [15, 12.5], [1, 12.5]]), poly([[1.5, 12], [3.5, 12], [3.5, 14.5], [1.5, 14.5]]), poly([[12.5, 12], [14.5, 12], [14.5, 14.5], [12.5, 14.5]])), pal: HANDLE },
-      { shape: poly([[1, 4.5], [3, 4.5], [3, 11.5], [1, 11.5]]), pal: HANDLE },
-      { shape: poly([[3, 7.5], [15, 7.5], [15, 11], [3, 11]]), pal: { o: '#3c0a0a', d: '#8e1d1d', m: '#b82828', l: '#e05252' } },
-      { shape: poly([[3, 6], [7, 6], [7, 9], [3, 9]]), pal: { o: '#3a3a36', d: '#c8c8c0', m: '#ececE6', l: '#ffffff' } }
-    ]),
+    // (a bed's icon is its model, drawn by the atlas like every coloured bed: voxel/atlas.ts blockIcon)
     backpack: render([
       { shape: arc(8, 5.2, 1.4, 2.6, 0, 180), pal: LEATHER_DARK },
       { shape: poly([[4, 5], [12, 5], [13, 6], [13, 14], [12, 15], [4, 15], [3, 14], [3, 6]]), pal: LEATHER },

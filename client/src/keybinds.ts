@@ -16,18 +16,9 @@ export type Action =
   | 'flyDown'
   | 'inventory'
   | 'chat'
-  | 'map'
   | 'waypoint'
-  | 'minimap'
   | 'fullscreen'
-  | 'swapHands'
-  | 'trade'
-  | 'goalSkip'
-  | 'goalGuide'
   | 'isleHome'
-  | 'islePhases'
-  | 'isleIslands'
-  | 'dayNight'
   | 'hotbar1'
   | 'hotbar2'
   | 'hotbar3'
@@ -52,19 +43,9 @@ export const ACTIONS: ActionInfo[] = [
   { id: 'flyDown', name: 'Fly Down (creative)', group: 'Movement', def: 'KeyV' },
   { id: 'inventory', name: 'Inventory', group: 'Game', def: 'KeyE' },
   { id: 'chat', name: 'Chat (multiplayer)', group: 'Game', def: 'KeyT' },
-  { id: 'map', name: 'World Map', group: 'Game', def: 'KeyM' },
   { id: 'waypoint', name: 'Waypoint Here', group: 'Game', def: 'KeyB' },
-  { id: 'minimap', name: 'Minimap On / Off', group: 'Game', def: 'KeyN' },
   { id: 'fullscreen', name: 'Full Screen', group: 'Game', def: 'KeyF' },
-  { id: 'swapHands', name: 'Swap Hands', group: 'Game', def: 'KeyX' },
-  { id: 'trade', name: 'Trade (near a trader)', group: 'Game', def: 'KeyR' },
-  { id: 'goalSkip', name: 'Skip This Goal (Survival)', group: 'Game', def: 'KeyG' },
-  { id: 'goalGuide', name: 'Goal Guide On / Off', group: 'Game', def: 'KeyY' },
-  { id: 'isleHome', name: 'Home (One Block)', group: 'Game', def: 'KeyH' },
-  { id: 'islePhases', name: 'Phases (One Block)', group: 'Game', def: 'KeyJ' },
-  { id: 'isleIslands', name: 'Islands and Team (One Block)', group: 'Game', def: 'KeyK' },
-  // Creative's sun / moon: the night comes (and stays: the lights shine), or the morning
-  { id: 'dayNight', name: 'Day / Night (Creative)', group: 'Game', def: 'KeyL' },
+  { id: 'isleHome', name: 'Build Ground / Lobby', group: 'Game', def: 'KeyH' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({ id: `hotbar${n}` as Action, name: `Hotbar Slot ${n}`, group: 'Hotbar' as const, def: `Digit${n}` }))
 ]
 

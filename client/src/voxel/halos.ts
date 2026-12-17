@@ -8,6 +8,7 @@
  * search here); nothing is allocated per frame. Off on the LOW preset (no glow sprites there).
  */
 import * as THREE from 'three'
+import { SOLID } from '../../../server/src/sim/blocks.ts'
 import { CHUNK } from '../../../server/src/sim/constants.ts'
 import { chunkKey } from '../../../server/src/sim/voxel.ts'
 import { GLOW_FLAME, GLOW_R, GLOW_RGB, GLOW_Y } from './glows'
@@ -120,6 +121,12 @@ export default class LampHalos {
     this.mesh.visible = this.geometry.instanceCount > 0
   }
 
+  /** the block at (x, y, z) has solid blocks under it and on its four sides */
+  private flushInFloor(x: number, y: number, z: number) {
+    const t = this.terrain
+    return !!(SOLID[t.getBlock(x, y - 1, z)] && SOLID[t.getBlock(x + 1, y, z)] && SOLID[t.getBlock(x - 1, y, z)] && SOLID[t.getBlock(x, y, z + 1)] && SOLID[t.getBlock(x, y, z - 1)])
+  }
+
   /** the nearest lamps (up to MAX_HALOS within HALO_RANGE) into the instance buffers */
   private gather(eye: THREE.Vector3) {
     this.version = this.terrain.glowVersion
@@ -143,6 +150,9 @@ export default class LampHalos {
           const z = oz + list[i + 2] + 0.5
           const d2 = (x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2
           if (d2 > r2) continue
+          // a lamp block set flush in a floor (solid under it and on all four sides: the lobby's star) glows
+          // through its own face: a halo there lay on the floor as a white blot where players stand
+          if (SOLID[id] && this.flushInFloor(ox + list[i], list[i + 1], oz + list[i + 2])) continue
           this.candPos[n * 3] = x
           this.candPos[n * 3 + 1] = y
           this.candPos[n * 3 + 2] = z

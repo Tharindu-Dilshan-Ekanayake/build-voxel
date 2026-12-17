@@ -10,8 +10,8 @@
 import * as THREE from 'three'
 import { uploadFirst } from '../utils'
 import { FACE_TILES, SOLID, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE } from '../../../server/src/sim/blocks.ts'
-import { atlasCanvas, atlasTexture, paintAtlas } from '../voxel/atlas'
-import { ATLAS_TILES } from '../voxel/mesher'
+import { atlasTexture, tilePixels } from '../voxel/atlas'
+import { ATLAS_TILES } from '../voxel/atlasTiles'
 
 const MAX = 320
 /** one atlas tile in uv, and a piece of it (3 of its 16 pixels: small crumbs, smaller than the dropped block) */
@@ -145,9 +145,8 @@ if (vTex.z > 0.5) {
     list = []
     const tile = this.tileOf(id, 4)
     if (tile >= 0) {
-      paintAtlas()
-      const g = atlasCanvas.getContext('2d')!
-      const d = g.getImageData((tile % ATLAS_TILES) * 16, Math.floor(tile / ATLAS_TILES) * 16, 16, 16).data
+      // (only this tile is painted, if the atlas is not done yet)
+      const d = tilePixels(tile)
       for (let k = 0; k < 6; k++) {
         const i = ((3 + k * 2) * 16 + (2 + k * 2)) * 4
         if (d[i + 3] < 128) continue

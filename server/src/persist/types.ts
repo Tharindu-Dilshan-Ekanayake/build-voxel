@@ -8,7 +8,6 @@
 import type { FurnaceData } from '../sim/furnace.ts'
 import type { Waypoint } from '../sim/waypoints.ts'
 import type { SavedMob } from '../sim/mobs.ts'
-import type { DailyRecord } from '../sim/daily.ts'
 import { difficultyOf, type Difficulty } from '../sim/difficulty.ts'
 
 export type WorldRecord = {
@@ -17,7 +16,7 @@ export type WorldRecord = {
   gen?: number
   /** world time in seconds */
   time: number
-  /** the sky's clock when Creative's sun / moon moved it (sim/skyclock.ts); missing: the plain clock */
+  /** the sky's clock when a night slept through moved it (sim/skyclock.ts); missing: the plain clock */
   sky?: unknown
   furnaces: [string, FurnaceData][]
   /** fed, bred and tamed animals (they never despawn) */
@@ -45,9 +44,10 @@ export type WorldRecord = {
   /** One Block worlds: the players' islands (sim/oneblock.ts OneBlock.toJSON) */
   oneblock?: unknown
 }
-export type WorldMode = 'survival' | 'creative' | 'oneblock'
+/** 'plots': Build Ground (sim/ground.ts; the id is the first version's, Plot Build), the game's one mode since 2026-12-16; the others are older worlds' */
+export type WorldMode = 'survival' | 'creative' | 'oneblock' | 'plots'
 /** a stored / sent mode, cleaned (anything else is survival) */
-export const worldModeOf = (m: unknown): WorldMode => (m === 'creative' || m === 'oneblock' ? m : 'survival')
+export const worldModeOf = (m: unknown): WorldMode => (m === 'creative' || m === 'oneblock' || m === 'plots' ? m : 'survival')
 /** a stored / sent difficulty for a world of this mode (only Survival can be Peaceful) */
 export const worldDifficultyOf = (mode: WorldMode, d: unknown): Difficulty => (mode === 'survival' ? difficultyOf(d) : 'normal')
 
@@ -253,9 +253,6 @@ export interface Store {
   playPing(id: string, now: number): Promise<void>
   /** how many different ids pinged since `since` (ms) */
   playersSince(since: number): Promise<number>
-  /** an account's daily-reward record (across worlds); null when it never claimed one */
-  loadDaily(key: string): Promise<DailyRecord | null>
-  saveDaily(key: string, rec: DailyRecord): Promise<void>
   /** an account's friend code and invites (the code is made on the first ask) */
   friendInfo(key: string): Promise<FriendInfo>
   /**

@@ -15,16 +15,16 @@
 import * as THREE from 'three'
 import { RemoteAvatar, RIG_SCALE } from '../bloxity/avatar'
 import { boxity } from '../bloxity'
-import { BLOCK_DEFS, FACE_TILES, LIGHT_EMIT, OPAQUE, RENDER, RENDER_CROSS, RENDER_TORCH, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE } from '../../../server/src/sim/blocks.ts'
+import { BLOCK_DEFS, BOX_TILES, FACE_TILES, LIGHT_EMIT, bedPartner, isBed, isBedHead, OPAQUE, RENDER, RENDER_CROSS, RENDER_TORCH, TINT, TINT_BIRCH, TINT_FOLIAGE, TINT_GRASS, TINT_PLANT, TINT_SPRUCE } from '../../../server/src/sim/blocks.ts'
 import { HEIGHT } from '../../../server/src/sim/constants.ts'
 import { getItem } from '../items'
 import { HELD_SHARE, heldGlow } from '../voxel/heldLight'
 import { ITEM_REGISTRY } from '../../../server/src/sim/content/index.ts'
-import { CONNECT_GROUP, KIND_CODE, SHAPE_KIND, shapeBoxes } from '../../../server/src/sim/shapes.ts'
+import { CONNECT_GROUP, KIND_CODE, SHAPE_KIND, modelParts, shapeBoxes } from '../../../server/src/sim/shapes.ts'
 
 const FLAT_IN_HAND = new Set([KIND_CODE.ladder, KIND_CODE.pot, KIND_CODE.campfire, KIND_CODE.paper, KIND_CODE.door, KIND_CODE.pane, KIND_CODE.rail, KIND_CODE.lever, KIND_CODE.button, KIND_CODE.wire, KIND_CODE.skull])
-import { atlasCanvas, atlasTexture, paintAtlas } from '../voxel/atlas'
-import { ATLAS_TILES } from '../voxel/mesher'
+import { atlasTexture, tilePixels as atlasTilePixels } from '../voxel/atlas'
+import { ATLAS_TILES } from '../voxel/atlasTiles'
 
 /**
  * The pose, in the hand camera's space (camera at the origin, looking down -z): the shoulder sits
@@ -189,7 +189,8 @@ export default class FirstPersonHand {
     const dir = TMP_V.fromArray(P.dir).normalize()
     this.armHolder.quaternion.setFromUnitVectors(DOWN, dir)
     this.armHolder.quaternion.premultiply(TMP_Q.setFromAxisAngle(dir, P.roll))
-    if (this.arm) this.arm.scale.setScalar(P.scale * (0.6 + 0.4 * fit))
+    // (a phone held upright: smaller still, the hand and block filled a third of the narrow view)
+    if (this.arm) this.arm.scale.setScalar(P.scale * (0.5 + 0.5 * fit))
     const it = this.item?.flat ? P.flat : P.block
     if (this.item?.flat) {
       // in the fist: the end of the arm (shoulder + its direction * its length), the sprite's grip point there
@@ -215,7 +216,7 @@ export default class FirstPersonHand {
     const yaw = this.item?.flat && !own ? rot[1] + (1 - fit) * 0.8 : rot[1]
     this.itemHolder.rotation.set(rot[0], yaw, rot[2], 'YXZ')
     this.itemRest.copy(this.itemHolder.quaternion)
-    this.itemHolder.scale.setScalar(it.size * (0.6 + 0.4 * fit))
+    this.itemHolder.scale.setScalar(it.size * (0.5 + 0.5 * fit))
     // the off hand: the flat pose mirrored to the left
     // (a bit smaller and further out than the main hand: it should not cover the view)
     this.offX = -(P.flat.pos[0] + 0.07) * fit
@@ -437,13 +438,36 @@ export default class FirstPersonHand {
 
   /**
    * a shaped block (stairs, slab, fence, wall, anvil...) from the boxes the world draws it with, each
-   * face showing its part of the block's tiles. Fences, walls and panes are shown joined both ways.
+   * face showing its part of the block's tiles (or its box's own: beds). Fences, walls and panes are
+   * shown joined both ways. A model (a car) or a bed is held whole, every part from its own cell, made
+   * small enough to hold.
    */
   private shapeGeometry(block: number) {
     const group = CONNECT_GROUP[block]
     const get = (x: number, y: number, z: number) => (group && y === 0 && z === 0 && (x === -1 || x === 1) ? block : 0)
     const boxes: number[] = []
-    shapeBoxes(block, 0, 0, 0, get, false, boxes)
+    /** each box's block and cell (x, y, z) */
+    const owners: number[] = []
+    /** each box's own tile (-1: its block's face tiles) */
+    const boxTile: number[] = []
+    const add = (id: number, cx: number, cy: number, cz: number) => {
+      const n = boxes.length
+      shapeBoxes(id, 0, 0, 0, get, false, boxes)
+      const own = BOX_TILES[id]
+      for (let k = n; k < boxes.length; k += 6) {
+        owners.push(id, cx, cy, cz)
+        boxTile.push(own ? own[(k - n) / 6] : -1)
+      }
+    }
+    add(block, 0, 0, 0)
+    const parts: number[] = []
+    modelParts(block, 0, 0, 0, parts)
+    // a bed's foot half: its head half too (4 ids on)
+    if (isBed(block) && !isBedHead(block)) {
+      const [hx, hz] = bedPartner(block, 0, 0)
+      parts.push(hx, 0, hz, block + 4)
+    }
+    for (let p = 0; p < parts.length; p += 4) add(parts[p + 3], parts[p], parts[p + 1], parts[p + 2])
     if (!boxes.length) return this.cubeGeometry(block)
     const pos: number[] = []
     const nor: number[] = []
@@ -453,9 +477,11 @@ export default class FirstPersonHand {
     const tc = tint ? new THREE.Color(tint) : null
     const t = 1 / ATLAS_TILES
     for (let b = 0; b < boxes.length; b += 6) {
+      const o = (b / 6) * 4
+      const part = owners[o]
       const [x0, y0, z0, x1, y1, z1] = boxes.slice(b, b + 6).map(v => v / 16)
       const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).toNonIndexed()
-      g.translate((x0 + x1) / 2 - 0.5, (y0 + y1) / 2 - 0.5, (z0 + z1) / 2 - 0.5)
+      g.translate((x0 + x1) / 2 - 0.5 + owners[o + 1], (y0 + y1) / 2 - 0.5 + owners[o + 2], (z0 + z1) / 2 - 0.5 + owners[o + 3])
       const P = g.getAttribute('position')
       const N = g.getAttribute('normal')
       const U = g.getAttribute('uv')
@@ -465,7 +491,7 @@ export default class FirstPersonHand {
       ]
       for (let i = 0; i < P.count; i++) {
         const f = Math.floor(i / 6)
-        const tile = FACE_TILES[block * 6 + f]
+        const tile = boxTile[b / 6] >= 0 ? boxTile[b / 6] : FACE_TILES[part * 6 + f]
         const [a0, a1, b0, b1] = ranges[f]
         const u = a0 + (a1 - a0) * U.getX(i)
         const v = b0 + (b1 - b0) * U.getY(i)
@@ -489,13 +515,13 @@ export default class FirstPersonHand {
     const big = Math.max(bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z)
     geo.translate(-(bb.min.x + bb.max.x) / 2, -(bb.min.y + bb.max.y) / 2, -(bb.min.z + bb.max.z) / 2)
     if (big < 0.8) geo.scale(0.8 / big, 0.8 / big, 0.8 / big)
+    else if (parts.length && big > 1.2) geo.scale(1.2 / big, 1.2 / big, 1.2 / big)
     return geo
   }
 
+  /** (only this tile is painted, if the atlas is not done yet) */
   private tilePixels(tile: number) {
-    paintAtlas()
-    const g = atlasCanvas.getContext('2d')!
-    return g.getImageData((tile % ATLAS_TILES) * 16, Math.floor(tile / ATLAS_TILES) * 16, 16, 16).data
+    return atlasTilePixels(tile)
   }
 
   /** a 16 x 16 sprite with depth: a front and back quad per opaque pixel, sides where it borders air */

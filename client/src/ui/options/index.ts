@@ -1,4 +1,4 @@
-import { DIST_KEY, options, type Options, type Particles } from './store'
+import { options, type Options, type Particles } from './store'
 import { isMobile, setTouchPreference, touchPreference, type TouchPreference } from '../../utils'
 import { ACTIONS, RESERVED, keyName, keybinds, normCode, type Action } from '../../keybinds'
 
@@ -10,8 +10,6 @@ export type OptionsHost = {
   graphics: { choice(): Choice; current(): Level; choose(c: Choice): void; default: Choice }
   touchActions: { get(): 'buttons' | 'tap'; set(v: 'buttons' | 'tap'): void }
   fullscreen: { get(): boolean; set(on: boolean): void }
-  /** a graphics level's render distance: its default, and its top (the level's triangle budget) */
-  distance: { default(q: Level): number; max(q: Level): number }
   /** Boxity's avatar customizer (null outside Boxity) */
   customizeSkin: (() => void) | null
   onOpen(): void
@@ -19,8 +17,8 @@ export type OptionsHost = {
 }
 
 type NumKey = 'fov' | 'distLow' | 'distMedium' | 'distHigh' | 'gui' | 'master' | 'music' | 'sfx' | 'sensitivity'
-type BoolKey = 'clouds' | 'showFps' | 'invert' | 'bobbing' | 'speedFov' | 'minimap' | 'nameTags' | 'bubbles' | 'goals' | 'chat'
-type PageId = 'main' | 'video' | 'distances' | 'sounds' | 'controls' | 'keys' | 'access' | 'online' | 'chat' | 'language'
+type BoolKey = 'clouds' | 'showFps' | 'invert' | 'bobbing' | 'speedFov' | 'nameTags' | 'bubbles' | 'goals' | 'chat'
+type PageId = 'main' | 'video' | 'sounds' | 'controls' | 'keys' | 'access' | 'online' | 'chat' | 'language'
 
 type Item = { wide?: boolean } & (
   | { kind: 'slider'; key: NumKey; text: (v: number) => string; min: number; max: number; step: number; live: boolean; get?: () => number }
@@ -37,7 +35,6 @@ type Page = { title: string; back: PageId | null; items: Item[]; note?: string }
 const pct = (v: number) => `${Math.round(v)}%`
 const volume = (name: string) => (v: number) => `${name}: ${v <= 0 ? 'OFF' : pct(v)}`
 const GRAPHICS: Choice[] = ['LOW', 'MEDIUM', 'HIGH', 'auto']
-const LEVELS: Level[] = ['LOW', 'MEDIUM', 'HIGH']
 const NICE: Record<string, string> = { auto: 'Auto', LOW: 'Low', MEDIUM: 'Medium', HIGH: 'High' }
 const PARTICLES: Particles[] = ['all', 'fewer', 'off']
 /** a slider's knob width (px; style.css .opt-slider --knob) */
@@ -46,7 +43,8 @@ const KNOB = 12
 /**
  * Options: a page of buttons and sliders per topic (video, music & sounds, controls, accessibility,
  * online, chat, language), each with Done (back a page; Esc too). Every change applies at once and is
- * kept on the device (store.ts); the render distance applies when its slider is let go.
+ * kept on the device (store.ts). There is no render distance to choose: the whole lobby and ground are in
+ * view (2026-12-16: "not a big map: the players should see all the ground").
  */
 export default class OptionsScreen {
   constructor(host: OptionsHost) {
@@ -124,7 +122,7 @@ export default class OptionsScreen {
     if (this.isOpen) for (const r of this.refreshers) r()
   }
 
-  /** the graphics level changed (the Video page's render distance belongs to it) */
+  /** the graphics level changed (the Video page shows it) */
   levelChanged() {
     if (this.isOpen && this.page === 'video') this.show('video')
     else this.refresh()
@@ -171,16 +169,6 @@ export default class OptionsScreen {
         title: 'Video Settings',
         back: 'main',
         items: [
-          // the render distance of the graphics level in use (each level keeps its own)
-          {
-            kind: 'slider',
-            key: DIST_KEY[h.graphics.current()],
-            text: v => `Render Distance: ${v} chunks`,
-            min: 2,
-            max: h.distance.max(h.graphics.current()),
-            step: 1,
-            live: false
-          },
           {
             kind: 'cycle',
             text: () => {
@@ -189,11 +177,9 @@ export default class OptionsScreen {
             },
             next: () => {
               h.graphics.choose(GRAPHICS[(GRAPHICS.indexOf(h.graphics.choice()) + 1) % GRAPHICS.length])
-              // the render distance slider follows the level
               this.show('video')
             }
           },
-          { kind: 'link', text: 'Render Distance per Graphics...', page: 'distances', wide: true },
           { kind: 'toggle', key: 'clouds', text: 'Clouds' },
           {
             kind: 'cycle',
@@ -209,7 +195,7 @@ export default class OptionsScreen {
             kind: 'action',
             text: () => 'Reset Video Settings',
             run: () => {
-              options.reset(['distLow', 'distMedium', 'distHigh', 'clouds', 'particles', 'gui', 'showFps', 'bobbing', 'speedFov'])
+              options.reset(['clouds', 'particles', 'gui', 'showFps', 'bobbing', 'speedFov'])
               h.graphics.choose(h.graphics.default)
             },
             wide: true
@@ -218,29 +204,7 @@ export default class OptionsScreen {
         note:
           'Graphics starts on Low. Auto picks the quality from your device and steps down when the game slows (a lower ' +
           'resolution first). Low and Medium draw far land with simpler meshes and leave short grass out; Low has no ' +
-          'clouds or particles. Each graphics level keeps its own render distance.'
-      },
-      distances: {
-        title: 'Render Distance per Graphics',
-        back: 'video',
-        items: [
-          ...LEVELS.map(q => ({
-            kind: 'slider' as const,
-            key: DIST_KEY[q],
-            text: (v: number) => `${NICE[q]}: ${v} chunks${v === h.distance.default(q) ? ' (default)' : ''}`,
-            min: 2,
-            max: h.distance.max(q),
-            step: 1,
-            live: false,
-            wide: true
-          })),
-          { kind: 'action', text: () => 'Reset to Defaults', run: () => options.reset(['distLow', 'distMedium', 'distHigh']), wide: true }
-        ],
-        note:
-          `Choosing a graphics level uses its distance (Auto: the level it picks). Defaults: Low ${h.distance.default('LOW')}, ` +
-          `Medium ${h.distance.default('MEDIUM')}, High ${h.distance.default('HIGH')} chunks. The tops (Low ${h.distance.max('LOW')}, ` +
-          `Medium ${h.distance.max('MEDIUM')}, High ${h.distance.max('HIGH')}) keep each level smooth; a slow phone on Low still ` +
-          'pulls the view in.'
+          'clouds or particles. The whole lobby and ground are always in view.'
       },
       sounds: {
         title: 'Music & Sounds',
@@ -279,7 +243,7 @@ export default class OptionsScreen {
           ? 'Buttons: Attack (hold to mine, it aims at monsters near the crosshair) and Use (hold to keep placing). Tap & Hold: tap the world to place, hold it to mine.'
           : `Move: ${(['forward', 'left', 'back', 'right'] as const).map(a => keyName(keybinds.get(a))).join(' ')} · ` +
             `Jump: ${keyName(keybinds.get('jump'))} · Sneak: ${keyName(keybinds.get('sneak'))} · ` +
-            `Inventory: ${keyName(keybinds.get('inventory'))} · Map: ${keyName(keybinds.get('map'))}`
+            `Inventory: ${keyName(keybinds.get('inventory'))} · Fly: double ${keyName(keybinds.get('jump'))}`
       },
       keys: {
         title: 'Key Binds',
@@ -301,7 +265,6 @@ export default class OptionsScreen {
         items: [
           { kind: 'slider', key: 'gui', text: v => `GUI Scale: ${pct(v * 100)}`, min: 0.6, max: 1.25, step: 0.05, live: true },
           { kind: 'toggle', key: 'showFps', text: 'Show FPS' },
-          { kind: 'toggle', key: 'minimap', text: 'Minimap' },
           { kind: 'toggle', key: 'bobbing', text: 'Hand Bobbing' },
           { kind: 'toggle', key: 'speedFov', text: 'Speed FOV' },
           { kind: 'toggle', key: 'goals', text: 'Goal Guide (Survival)', on: 'Shown', off: 'Hidden', wide: true },
