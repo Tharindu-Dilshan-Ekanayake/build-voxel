@@ -27,6 +27,8 @@ const MAX_MS = 15000
 const NEVER_MS = 30000
 /** the fade out (ms; style.css .enter-screen) */
 const FADE_MS = 350
+/** a hold longer than this says the server is starting up (live, warm: the room is in 2.5-4 s after the lobby) */
+const LONG_HOLD_MS = 8000
 
 const TIPS = [
   'Tip: everyone in your room builds on one big ground: team up and build a huge fort',
@@ -91,6 +93,13 @@ export default class EnterScreen {
   onDone: (() => void) | null = null
   /** also waited for before it goes (main.ts: the shaders compiled, a program a task, as the local lobby opens) */
   waitFor: (() => boolean) | null = null
+  /**
+   * Held up while a room is joined, saying this (null: not held). The lobby the player first stands in is
+   * always the room's, already connected (the user, 2026-12-17: a lobby that was not a room yet confused).
+   */
+  holdStep: string | null = null
+  /** when the hold began (a long one says why: the platform starting a server for the first player in a while) */
+  private heldAt = 0
 
   private near() {
     return Math.min(NEAR, this.terrain.radius)
@@ -126,6 +135,16 @@ export default class EnterScreen {
     if (this.open && !this.started && !this.fading) this.paint(this.shown, text)
   }
 
+  /** up (again, if it was going) and held, saying `step`, until holdStep is set back to null */
+  hold(step: string) {
+    if (!this.open || this.fading) {
+      this.show('')
+      this.start()
+    }
+    if (this.holdStep === null) this.heldAt = performance.now()
+    this.holdStep = step
+  }
+
   /** the world is in and the player placed: from now the land round them counts */
   start() {
     if (!this.open || this.fading) return
@@ -155,6 +174,13 @@ export default class EnterScreen {
     // drawing is most of the wait (made: the chunks the near ones are meshed from)
     const real = s.nearAll ? 0.35 * (s.made / s.madeAll) + 0.65 * (s.near / s.nearAll) : 1
     this.shown = Math.max(this.shown, this.shown + (real - this.shown) * 0.3)
+    // the land is made meanwhile; the bar stops short of the end until the room is in
+    if (this.holdStep !== null) {
+      // (a backend scaled to zero takes the platform a while to start: said so, not a bare "Joining" for long)
+      const long = performance.now() - this.heldAt > LONG_HOLD_MS && !this.holdStep.includes('trying again')
+      this.paint(Math.min(this.shown, 0.9), long ? 'Starting up a server for your room...' : this.holdStep)
+      return
+    }
     // in, and the player on their block (a paused single player world settles when it goes on)
     const ready = s.near >= s.nearAll && (!this.control.landWait || this.control.paused) && (!this.waitFor || this.waitFor())
     this.readyFrames = ready ? this.readyFrames + 1 : 0
@@ -201,6 +227,7 @@ export default class EnterScreen {
   hide() {
     if (this.goneTimer) clearTimeout(this.goneTimer)
     this.goneTimer = 0
+    this.holdStep = null
     if (this.open) {
       this.control.held = false
       this.terrain.loading = false

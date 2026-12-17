@@ -102,6 +102,8 @@ export const isBadInvite = (e: unknown) => /invalid invite code/.test(String((e 
 export const isWorldFull = (e: unknown) => /is full/.test(String((e as Error)?.message ?? e))
 export const isWorldInactive = (e: unknown) => /is inactive/.test(String((e as Error)?.message ?? e))
 export const isWorldPrivate = (e: unknown) => /is private/.test(String((e as Error)?.message ?? e))
+/** the server's answer about the room itself (busy elsewhere, gone, a wrong code, full, closed, private): asking again changes nothing */
+const isRoomAnswer = (e: unknown) => isWorldBusy(e) || isWorldMissing(e) || isBadInvite(e) || isWorldFull(e) || isWorldInactive(e) || isWorldPrivate(e)
 /** close codes from the server after which the client must not rejoin (see WorldRoom) */
 export const CLOSE_REPLACED = 4101
 export const CLOSE_AFK = 4102
@@ -330,8 +332,10 @@ export default class Network {
         // 1 world = 1 room: joinOrCreate finds the world's live room or opens it; a new world is a create
         return 'createWorld' in options && options.createWorld ? await client.create(ROOM_NAME, options) : await client.joinOrCreate(ROOM_NAME, options)
       } catch (e) {
-        // the world runs on another pod: the caller retries with a fresh resolve (see join)
-        if (isWorldBusy(e)) throw e
+        // the room's own answer (it runs on another pod, is full, gone...): to the caller at once, which goes
+        // to another room. Only the matchmaker or the network failing is tried again here (a "does not exist"
+        // used to be retried for a minute)
+        if (isRoomAnswer(e)) throw e
         const waited = Date.now() - started
         if (waited > RESOLVE_DEADLINE) throw e
         const delay = RESOLVE_BACKOFF[Math.min(attempt++, RESOLVE_BACKOFF.length - 1)]
