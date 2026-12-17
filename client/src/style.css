@@ -806,7 +806,7 @@ body.mobile:not(.portrait) .toast {
   top: max(28%, calc(124px + var(--safe-t, 0px)));
 }
 
-/* ---- a multiplayer world busy on another server ---- */
+/* ---- the panel box (the With Friends and Invite panels: ui/friends) ---- */
 .busy-panel {
   position: fixed;
   inset: 0;
