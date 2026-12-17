@@ -86,13 +86,16 @@ export type Welcome = {
 export type WorldTarget = { worldId?: string; create?: boolean; publicName?: string; invite?: string; visit?: boolean; private?: boolean; mode?: GameMode; difficulty?: Difficulty }
 
 const LAST_WORLD_KEY = 'mc-last-world'
-/** a world open on another pod (only Bloxity can route there): retries after these delays, then WorldBusyError */
-const BUSY_BACKOFF = [1000, 2000, 4000]
+/**
+ * a world open on another pod (only Bloxity can route there): one quick retry (a fresh resolve may reach
+ * that pod), then WorldBusyError and the UI goes to another room at once (the user, 2026-12-17: no waiting)
+ */
+const BUSY_BACKOFF = [400]
 /**
  * after a drop (a deploy or scale-down replaces the pod): the old pod may still be saving the world
  * and giving its lease back, so the new one says "open on another server" for a few seconds
  */
-const REJOIN_BUSY_BACKOFF = [1000, 2000, 3000, 5000, 8000, 10000]
+const REJOIN_BUSY_BACKOFF = [1000, 2000, 3000, 4000]
 export const isWorldBusy = (e: unknown) => /open on another server/.test(String((e as Error)?.message ?? e))
 export const isWorldMissing = (e: unknown) => /does not exist|no such world/.test(String((e as Error)?.message ?? e))
 export const isBadInvite = (e: unknown) => /invalid invite code/.test(String((e as Error)?.message ?? e))
@@ -360,8 +363,8 @@ export default class Network {
 
   /**
    * Join a multiplayer world (default: the last one played) and return its seed + saved progress.
-   * retryBusy: a world busy on another server is tried again a few times (with backoff) before
-   * WorldBusyError; false = one try (the busy panel runs its own retries).
+   * retryBusy: a world busy on another server is tried once more (BUSY_BACKOFF) before WorldBusyError;
+   * false = one try (Quick Play picks another room straight away).
    */
   join = async (target: WorldTarget = {}, retryBusy = true): Promise<WorldSnapshot> => {
     // the matchmaker and the player's identity are the SDK's: it may still be on its way (the menu waits

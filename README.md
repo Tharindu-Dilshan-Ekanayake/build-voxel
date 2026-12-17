@@ -1609,10 +1609,15 @@ Four things that give a reason to come back, all original content, single player
   frame; the edit the player had missed came back and the block only they had went.
 - **Inactive worlds.** No players for 14 days (`WORLD_INACTIVE_DAYS`): not in Browse or Quick
   Play, data kept, only members can join; it is active again as soon as a member plays.
-- **World busy on another server.** With several pods, a world can be open on a pod the
-  matchmaker did not pick. The client then tries again after 1, 2 and 4 s; if the world is
-  still busy it shows "Your world is busy on another server, retrying..." with a countdown,
-  tries again every 10 s on its own, and has Retry and Cancel buttons. See
+- **Everyone gets into a room, fast.** With several pods, a world can be open on a pod the
+  matchmaker did not pick ("open on another server"). The game never waits for it: Quick Play
+  picks another room at once (busy twice: a new room, which always opens on the pod the
+  matchmaker picked). The player's own room or a friend's room (invite link, typed code, Boxity's
+  Join) that is busy, full, not found, private or has a wrong code: a public room at once, with
+  a short note saying why. Only an unreachable server is retried (the player walks in the local
+  lobby meanwhile, the top pill counting down to the next try); while a room is being joined
+  nothing shows at the top. A container that restarted takes back the worlds its earlier run
+  leased instead of calling them busy for a minute (`isStaleOwnLease` in `WorldRoom`). See
   [docs/bloxity-routing.md](docs/bloxity-routing.md) for the question to Bloxity about routing
   by world id across pods.
 - **Nearby only.** Each player receives only what is near them: other players within 128

@@ -19,9 +19,9 @@
 `resolveEndpoint` returns an endpoint pinned to one pod. With **more than one pod**, a player
 who wants W05 can be sent to a pod that does not run W05. There, `joinOrCreate` tries to open a
 second W05 room, the lease refuses it, and the player gets
-"world W05 is open on another server". The game retries after 1, 2 and 4 s (each retry resolves a
-new endpoint), then shows "Your world is busy on another server, retrying..." with a countdown; it
-keeps trying every 10 s and has Retry and Cancel buttons.
+"world W05 is open on another server". The game tries once more with a fresh endpoint. Since 2026-12-17 the game no longer waits: Quick Play picks another room (busy twice: a
+new room), and a player's own or a friend's room that is busy sends them to a public room at once,
+with a note.
 With one pod this never happens; with several it can happen to anyone whose world is already
 open elsewhere.
 

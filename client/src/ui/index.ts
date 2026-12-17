@@ -40,6 +40,12 @@ import { setLayoutWall } from '../control/physics'
 import type { InvOp } from '../inventory'
 
 type Spawn = { x: number; y: number; z: number }
+/**
+ * how a way into a room went. busy: the room is open on another server (only Boxity's matchmaker routes
+ * there); refused: that room cannot be joined (full, not found, a wrong code, private, closed for now);
+ * failed: the server could not be reached
+ */
+type JoinResult = 'joined' | 'full' | 'failed' | 'gone' | 'busy' | 'refused'
 
 /** send the waypoint list to the server at most this often (ms) */
 const WAYPOINT_SYNC_MS = 500
@@ -184,41 +190,22 @@ export default class UI {
     this.friendsBtn?.addEventListener('click', () => void this.openFriends())
     this.buildConnect()
 
-    // a world open on another server: keep retrying, the player can retry now or give up
-    this.busyEl.className = 'busy-panel world-busy hidden'
-    this.busyEl.innerHTML = `
-      <div class="busy-box">
-        <div class="busy-title">Your world is busy on another server, retrying...</div>
-        <div class="busy-world"></div>
-        <div class="busy-next"></div>
-        <div class="busy-buttons">
-          <button class="button busy-retry">Retry</button>
-          <button class="button busy-cancel">Cancel</button>
-        </div>
-      </div>`
-    document.body.appendChild(this.busyEl)
-    this.busyEl.querySelector('.busy-retry')!.addEventListener('click', () => this.busyTarget && void this.joinWorld(this.busyTarget, { fromPanel: true }))
-    this.busyEl.querySelector('.busy-cancel')!.addEventListener('click', () => {
-      this.hideBusy()
-      if (this.world.local) this.leaveRoom()
-      if (!this.playing) this.showConnect('Your room is still busy on another server.', false)
-    })
-
     // Build Ground: the game goes straight into the lobby as it loads (no title page): the lobby made here
     // first, walked in while a room is joined (openLocalLobby). A friend's invite link (its room code): that
     // room; Boxity's Join button (?roomId=): that room; else the way the player came in last: their own
-    // private room, or the busiest public room with a free seat (or a new room). The server's trouble:
-    // tried again by itself while the player walks; anything else: the connect screen says why
+    // private room, or the busiest public room with a free seat (or a new room). A room busy on another
+    // server: another room at once (never a wait). The server's trouble: tried again by itself while the
+    // player walks; anything else: the connect screen says why
     setTimeout(() => {
       this.openLocalLobby()
       const linked = linkedRoom()
-      if (linked) void this.enter(() => this.joinWorld(linked))
-      else if (new URLSearchParams(location.search).get('roomId')) void this.enter(() => this.joinWorld({}))
+      if (linked) void this.enter(() => this.joinFriendRoom(linked))
+      else if (new URLSearchParams(location.search).get('roomId')) void this.enter(() => this.joinFriendRoom({}))
       else void this.enter(() => this.defaultWay())
     }, 0)
 
-    // the connection dropped: back in the local lobby, walked while the room is joined again (the pill counts
-    // down to each try); sent away (idle, another tab): the connect screen says why
+    // the connection dropped (and the same room could not be joined again: network rejoinAfterDrop): back in
+    // the local lobby and into a room again at once; sent away (idle, another tab): the connect screen says why
     network.onDisconnect = code => {
       !isMobile && control.control.unlock()
       this.leaveRoom()
@@ -230,8 +217,7 @@ export default class UI {
         this.showConnect(why, false)
       } else {
         this.openLocalLobby()
-        this.fail('The connection to the room was lost.', true)
-        this.localFailed('Connection lost')
+        void this.enter(() => this.defaultWay())
       }
     }
     // (urgent: it shows over an open inventory too)
@@ -508,11 +494,6 @@ export default class UI {
   menuOpen = true
   /** a multiplayer join is running */
   private joining = false
-  private busyEl = document.createElement('div')
-  /** the world we keep trying while it is busy on another server */
-  private busyTarget: WorldTarget | null = null
-  private busyTimer: ReturnType<typeof setInterval> | null = null
-  private busyAt = 0
   private toastEl = document.createElement('div')
   private toastTimer: ReturnType<typeof setTimeout> | null = null
   /** every shader the world may draw made now, while entering (set by main): not mid-play, when the
@@ -672,24 +653,17 @@ export default class UI {
   }
 
   /**
-   * Join a room (matchmaker only: joinOrCreate with its worldId). A room busy on another server shows
-   * the busy panel, which keeps retrying. fromPanel: a retry of the busy panel (one try each; the panel
-   * is the retry loop). quick: Quick Play's pick (full: it picks again).
+   * Join a room (matchmaker only: joinOrCreate with its worldId). A room open on another server: 'busy'
+   * (the caller goes to another room at once: the user, 2026-12-17, never a wait or a busy panel). quick:
+   * Quick Play's pick (full or busy: it picks again; no retry of the same room first).
    */
-  async joinWorld(target: WorldTarget, opts: { fromPanel?: boolean; quick?: boolean; mine?: boolean; noLock?: boolean } = {}): Promise<'joined' | 'full' | 'failed' | 'gone'> {
-    const fromPanel = !!opts.fromPanel
+  async joinWorld(target: WorldTarget, opts: { quick?: boolean; mine?: boolean; noLock?: boolean } = {}): Promise<JoinResult> {
     if (this.joining || (this.playing && !this.world.local)) return 'failed'
     this.joining = true
     this.say('Connecting...')
     boxity.screen('lobby')
     try {
-      const snap = await this.network.join(target, !fromPanel)
-      // the player pressed Cancel on the busy panel while this try was running: stay out
-      if (fromPanel && !this.busyTarget) {
-        this.network.leave()
-        return 'failed'
-      }
-      this.hideBusy()
+      const snap = await this.network.join(target, !opts.quick)
       // saved progress: position and stats from the server, inventory arrives as 'inv_state'
       const w = snap.welcome
       this.waypoints.set(w?.waypoints ?? [])
@@ -740,11 +714,12 @@ export default class UI {
       return 'joined'
     } catch (e) {
       if (e instanceof WorldBusyError) {
-        // still busy: (re)start the panel's countdown, unless the player gave up meanwhile
-        if (!fromPanel || this.busyTarget) this.showBusy(target, e.worldId)
-        return 'failed'
+        console.warn(`[multiplayer] ${e.worldId} is open on another server: another room instead`)
+        // (the callers go to another room; should one not, the way in is tried again by itself)
+        this.fail('That room is busy on another server.', true)
+        this.refusedWhy = 'is busy on another server'
+        return 'busy'
       }
-      if (fromPanel) this.hideBusy()
       // full: Quick Play picks another room
       if (isWorldFull(e) && opts.quick) return 'full'
       // the player's own room is gone (or its code no longer opens it): a new one is made (playMine)
@@ -762,34 +737,70 @@ export default class UI {
                 ? 'Private Room'
                 : 'Server Offline'
       this.fail(short === 'Server Offline' ? 'Could not reach the server.' : `${short}.`, short === 'Server Offline' || short === 'Room Inactive')
-      return 'failed'
+      if (short === 'Server Offline') return 'failed'
+      // that room only: the callers go to another room (everyone gets to play, new or old: the user, 2026-12-17)
+      this.refusedWhy =
+        short === 'Room Full' ? 'is full' : short === 'Private Room' ? 'is private' : short === 'Room Inactive' ? 'is closed for now' : short === 'Invalid Code' ? 'code is not valid' : 'was not found'
+      return 'refused'
     } finally {
       this.joining = false
     }
   }
+  /** why the last room could not be joined ('is full', ...), for the note once in another room */
+  private refusedWhy = ''
 
   /**
    * Quick Play: the server picks the busiest room with a free seat, or a new room is made when every
-   * one is full. A room that filled up meanwhile: pick again.
+   * one is full. A room that filled up meanwhile, or is open on another server (the matchmaker sent this
+   * player to a different one): pick again without it; busy twice: a new room straight away (made on the
+   * server the matchmaker picked, so it always opens: the quickest way in, the user 2026-12-17).
    */
   async quickPlay(): Promise<'joined' | 'full' | 'failed'> {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      let pick: QuickPick
-      try {
-        // (the first pick was asked for as the page started: network warmJoin)
-        pick = await ((attempt === 0 && takeQuickPlay('plots')) || quickPlay([], 'plots'))
-      } catch (e) {
-        this.fail(e instanceof ApiError && e.kind === 'offline' ? 'Could not reach the server.' : 'Rooms are not available right now.', true)
-        return 'failed'
+    const skip: string[] = []
+    let busy = 0
+    for (let attempt = 0; attempt < 4; attempt++) {
+      let pick: QuickPick | null = null
+      if (busy < 2) {
+        try {
+          // (the first pick was asked for as the page started: network warmJoin)
+          pick = await ((attempt === 0 && takeQuickPlay('plots')) || quickPlay(skip, 'plots'))
+        } catch (e) {
+          this.fail(e instanceof ApiError && e.kind === 'offline' ? 'Could not reach the server.' : 'Rooms are not available right now.', true)
+          return 'failed'
+        }
       }
-      const target: WorldTarget = pick.worldId ? { worldId: pick.worldId } : { create: true, mode: 'plots', publicName: 'Build Ground' }
-      this.say(pick.worldId ? 'Joining a room...' : 'Opening a new room...')
+      // (the early pick did not know what was skipped since)
+      const worldId = pick?.worldId && !skip.includes(pick.worldId) ? pick.worldId : ''
+      const target: WorldTarget = worldId ? { worldId } : { create: true, mode: 'plots', publicName: 'Build Ground' }
+      this.say(worldId ? 'Joining a room...' : 'Opening a new room...')
       const r = await this.joinWorld(target, { quick: true })
+      if (r === 'full' || r === 'busy' || r === 'refused') {
+        if (worldId) skip.push(worldId)
+        if (r !== 'full') busy++
+        continue
+      }
       // ('gone' is only for the player's own room)
-      if (r !== 'full') return r === 'gone' ? 'failed' : r
+      return r === 'gone' ? 'failed' : r
     }
     this.fail('Every room filled up just now.', true)
     return 'failed'
+  }
+
+  /**
+   * A friend's room (an invite link, a typed code, Boxity's Join button). Open on another server, full, not
+   * found, a wrong code, private: a public room at once instead (the user, 2026-12-17: everyone gets to
+   * play, whichever room), and a note saying why.
+   */
+  private async joinFriendRoom(target: WorldTarget): Promise<JoinResult> {
+    const r = await this.joinWorld(target)
+    return r === 'busy' || r === 'refused' ? this.elsewhere('That room') : r
+  }
+  /** `which` room could not be joined: a public room instead (the busiest with a free seat, or a new one) */
+  private async elsewhere(which: string): Promise<JoinResult> {
+    const why = this.refusedWhy
+    const q = await this.quickPlay()
+    if (q === 'joined') this.toast(`${which} ${why || 'could not be joined'}, so you joined a public room`, 3500)
+    return q
   }
 
   // ------------------------------------------------------------ the way in (no title page)
@@ -801,7 +812,7 @@ export default class UI {
   /** main.ts, once the first frame is drawn: the boot screen goes as soon as a room is in too */
   firstFrame() {
     this.framed = true
-    if (this.playing || this.connectOpen || this.busyTarget) this.endBoot()
+    if (this.playing || this.connectOpen) this.endBoot()
   }
   /** the boot screen away (the entering screen under it looks the same: it seems to carry on) */
   private endBoot() {
@@ -810,10 +821,14 @@ export default class UI {
     bootDone()
   }
 
-  /** the one line saying what is happening on the way in: the boot screen's, the connect screen's or the entering screen's */
+  /**
+   * The one line saying what is happening on the way in: the boot screen's, the connect screen's or the
+   * entering screen's. Nothing in the local lobby: the player walks while the room is joined, with no
+   * "Connecting..." at the top (the user, 2026-12-17); only a failure's retry shows there (localFailed).
+   */
   private say(text: string) {
-    if (this.world.local) this.groundBar.setStatus(text)
-    else if (this.bootUp) bootStep(text, 97)
+    if (this.world.local) return
+    if (this.bootUp) bootStep(text, 97)
     else if (this.connectOpen) this.connectNote.textContent = text
     else this.enterScreen.step(text)
   }
@@ -831,7 +846,7 @@ export default class UI {
    * Into a room by `way` (from the lobby of another one: that room is left first, the entering screen
    * covering the change). A failure: the connect screen says why.
    */
-  private async enter(way: () => Promise<'joined' | 'full' | 'failed' | 'gone'>) {
+  private async enter(way: () => Promise<JoinResult>) {
     if (this.entering || this.joining || this.openingMine) return
     // out of the room played (another one is joined)
     if (this.playing && !this.world.local) {
@@ -858,8 +873,7 @@ export default class UI {
       // (a screen open in the local lobby stays)
       this.hideConnect()
       const r = await way()
-      // (the busy panel retries by itself)
-      if (r !== 'joined' && !this.busyTarget) {
+      if (r !== 'joined') {
         if (this.world.local) this.localFailed()
         else if (!this.playing) this.showConnect(this.failure || 'Could not join a room.', this.failureRetry)
       }
@@ -874,7 +888,7 @@ export default class UI {
    * walks in it while the way in runs: on a phone over 4G the room takes seconds more than the lobby (the
    * platform's script, its matchmaker and relay). Nothing is built, broken or used, and the ground past the
    * gate is a wall, until the room is in: its lobby then takes this one's place where the player stands
-   * (joinWorld). The pill at the top says how joining goes.
+   * (joinWorld). The pill at the top stays empty unless joining failed (localFailed).
    */
   private openLocalLobby() {
     if (this.playing) return
@@ -898,11 +912,12 @@ export default class UI {
     this.control.voidSpot = LOBBY_SPAWN
     this.roomName = 'Joining a room...'
     this.refreshRoomButtons()
-    this.groundBar.setStatus('Joining a room...')
+    // (nothing at the top while the room is joined: say)
+    this.groundBar.setStatus('')
     performance.mark('mb:local')
   }
   /** the local lobby's way in (tried again after a failure) */
-  private localWay: () => Promise<'joined' | 'full' | 'failed' | 'gone'> = () => this.defaultWay()
+  private localWay: () => Promise<JoinResult> = () => this.defaultWay()
   /**
    * The way in failed in the local lobby: the server's trouble (or no internet) is tried again by itself
    * while the player walks on (5 s, then 10, 20, 30 at most; the pause menu's buttons try at once), anything
@@ -1028,7 +1043,7 @@ export default class UI {
    * made the first time. Its code is kept on this device, and an account finds it again on another one.
    * invite: the Invite panel once in.
    */
-  async playMine(invite = false): Promise<'joined' | 'full' | 'failed' | 'gone'> {
+  async playMine(invite = false): Promise<JoinResult> {
     // (from the local lobby too: walked in while the room is opened)
     if ((this.playing && !this.world.local) || this.joining || this.openingMine) return 'failed'
     this.openingMine = true
@@ -1046,6 +1061,8 @@ export default class UI {
         const name = (user?.displayName || user?.username || boxity.guestName()).slice(0, 24)
         r = await this.joinWorld({ create: true, private: true, mode: 'plots', publicName: `${name}'s Room` }, opts)
       }
+      // open on another server or full (8 friends in it): a public room at once instead (the user, 2026-12-17)
+      if (r === 'busy' || r === 'refused') return this.elsewhere('Your room')
       if (r === 'joined' && invite) void this.openInvite()
       return r
     } finally {
@@ -1080,7 +1097,7 @@ export default class UI {
       myRoom: () => myRoom(),
       parseCode: text => parseWorldCode(text),
       openMine: () => void this.enter(() => this.playMine(true)),
-      joinCode: (code: RoomCode) => void this.enter(() => this.joinWorld(code)),
+      joinCode: (code: RoomCode) => void this.enter(() => this.joinFriendRoom(code)),
       onClose: () => boxity.screen(this.playing && !this.menuOpen ? 'gameplay' : 'menu')
     })
     this.friendsPanel.open()
@@ -1106,32 +1123,6 @@ export default class UI {
     if (!this.roomCode) return
     this.invitePanel.open(this.roomCode, boxity.inviteLink(this.roomCode, true))
     boxity.screen('panel')
-  }
-
-  /** the busy panel: tries again every 10 s on its own, Retry tries now */
-  private showBusy(target: WorldTarget, worldId: string) {
-    this.busyTarget = target
-    this.busyAt = performance.now()
-    this.busyEl.querySelector('.busy-world')!.textContent = worldId ? `World ${worldId}` : ''
-    this.busyEl.classList.remove('hidden')
-    boxity.screen('panel')
-    // (over the boot screen it would not show)
-    this.endBoot()
-    if (this.busyTimer) return
-    this.busyTimer = setInterval(() => {
-      if (!this.busyTarget) return
-      const left = Math.max(0, 10 - Math.floor((performance.now() - this.busyAt) / 1000))
-      this.busyEl.querySelector('.busy-next')!.textContent = this.joining ? 'Trying...' : `Next try in ${left} s`
-      ;(this.busyEl.querySelector('.busy-retry') as HTMLButtonElement).disabled = this.joining
-      if (left === 0 && !this.joining) void this.joinWorld(this.busyTarget, { fromPanel: true })
-    }, 250)
-  }
-
-  private hideBusy() {
-    this.busyTarget = null
-    if (this.busyTimer) clearInterval(this.busyTimer)
-    this.busyTimer = null
-    this.busyEl.classList.add('hidden')
   }
 
   /** The pause menu's room buttons: Public Room in a private room, With Friends always; the room's name over them */

@@ -63,7 +63,7 @@ export default class GroundBar {
     this.go.innerHTML = on ? '<i class="ground-lobby-icon"></i><span>Lobby</span>' : '<i class="ground-build-icon"></i><span>Build Ground</span>'
   }
 
-  /** the local lobby: how joining a room goes, in place of the buttons ('' : in a room, the buttons back) */
+  /** the local lobby: a failed join's retry, in place of the buttons ('' : the buttons; joining shows nothing) */
   setStatus(text: string) {
     if (text === this.statusText) return
     const was = this.statusText

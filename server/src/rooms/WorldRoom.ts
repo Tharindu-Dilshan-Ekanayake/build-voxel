@@ -227,6 +227,17 @@ const isDeadLocalOwner = (owner: string) => {
   const n = Number(pid)
   return host === HOST && Number.isInteger(n) && n !== process.pid && !pidAlive(n)
 }
+/** the rooms this process has opened and not yet closed (their roomIds): whose leases are really held here */
+const ownRooms = new Set<string>()
+/**
+ * A lease with this host and process id that no room of this process holds: left by this same container
+ * before it restarted (in a container node is always PID 1, so a restarted one looks like itself). Without
+ * this its worlds said "open on another server" until the lease ran out (a minute).
+ */
+const isStaleOwnLease = (owner: string) => {
+  const [host, pid, roomId] = owner.split('|')
+  return host === HOST && Number(pid) === process.pid && !!roomId && !ownRooms.has(roomId)
+}
 
 export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }> {
   // ROOM SIZE (players per match). The deploy sends the same number as seatCap (.github/workflows/deploy.yml):
@@ -1136,11 +1147,14 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         // never the default world's id: plain Multiplayer joins it (and a private server there would lock everyone out)
         for (let tries = 0; tries < 50 && (id === DEFAULT_WORLD || (await this.store.loadWorld(id)) || (await this.store.leaseHolder(id))); tries++) id = await this.store.nextWorldId()
       }
+      // (counted before the claim: another room of this process asking for the world meanwhile must see it held)
+      ownRooms.add(this.roomId)
       let claimed = await this.store.tryClaim(id, this.owner, LEASE_MS)
       if (!claimed) {
-        // the holder may be a server on this machine that crashed: take its world back
+        // the holder may be a server on this machine that crashed, or this container before a restart: take
+        // its world back
         const holder = await this.store.leaseHolder(id)
-        if (holder && isDeadLocalOwner(holder)) {
+        if (holder && (isDeadLocalOwner(holder) || isStaleOwnLease(holder))) {
           claimed = await this.store.takeOver(id, holder, this.owner, LEASE_MS)
           if (claimed) console.log(`[world] took ${id} back from a crashed server (${holder})`)
         }
@@ -1150,12 +1164,17 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
         const holder = await this.store.leaseHolder(id)
         if (holder && holder.startsWith(`${HOST}|${process.pid}|`)) {
           const [live] = await matchMaker.query({ roomId: holder.split('|')[2] })
-          if (live && live.clients >= live.maxClients) throw new WorldUnavailable(`world ${id} is full`)
+          if (live && live.clients >= live.maxClients) {
+            ownRooms.delete(this.roomId)
+            throw new WorldUnavailable(`world ${id} is full`)
+          }
         }
+        ownRooms.delete(this.roomId)
         throw new WorldUnavailable(`world ${id} is open on another server`)
       }
       const rec = await this.store.loadWorld(id)
       if (!rec && !options.createWorld && id !== DEFAULT_WORLD) {
+        ownRooms.delete(this.roomId)
         await this.store.release(id, this.owner)
         throw new WorldUnavailable(`world ${id} does not exist`)
       }
@@ -2054,6 +2073,7 @@ export class WorldRoom extends Room<{ state: WorldState; auth: VerifiedPlayer }>
   }
 
   async onDispose() {
+    ownRooms.delete(this.roomId)
     roomStats.delete(this.roomId)
     this.stopKnobs?.()
     this.stopKnobs = null
