@@ -1905,6 +1905,17 @@ the page was ready (DOMContentLoaded) in about 6 s instead of 28 s. What does it
     being sent away (idle too long, the same account in another tab) shows the connect screen. Your own
     room (`playMine`) opens from the local lobby too: before, it was refused there, so a player whose last
     room was their own got "Could not join a room" at the start.
+  - **Sixth pass: the lobby shown is always the room's** (2026-12-17, the user: walking in a lobby that was
+    not a room yet confused). The local lobby is still made at once (its land drawn in the meantime) but
+    under the entering screen, held (`EnterScreen.hold`, `holdForRoom`) with "Joining a room..." until the
+    room is in; then the screen goes (about 0.2 s after the join) and the player stands in the room's lobby.
+    The same for a room change, a dropped connection and the server's trouble (the held screen counts down:
+    "No room yet: trying again in N s"). Measured on the live dev channel with a warm backend: the room in
+    2.5 s after the page opened. Quick Play's pick is asked again after 1, 2 and 3 s when it fails (a backend
+    scaled to zero answers its HTTP API only once the matchmaker has woken it), and a room's own answer
+    (full, gone, busy elsewhere...) is no longer retried by the matchmaker loop for a minute. A page on
+    `<id>.dev.play.bloxity.io` calls its own channel's API (`<id>.dev.host.bloxity.io`, `apiBase`): it
+    asked the prod API before and got prod's rooms, which the dev server does not have.
   - The hotbar holds the starter building blocks from the first moment (`STARTER_HOTBAR`). The server
     gives them to any player whose hotbar is empty, not only one with an empty bag.
 

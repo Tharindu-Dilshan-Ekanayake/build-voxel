@@ -49,6 +49,11 @@ type JoinResult = 'joined' | 'full' | 'failed' | 'gone' | 'busy' | 'refused'
 
 /** send the waypoint list to the server at most this often (ms) */
 const WAYPOINT_SYNC_MS = 500
+/**
+ * Quick Play's pick failed: asked again after these. A backend scaled to zero answers its HTTP API only once
+ * it is up again, which the matchmaker's resolve (asked for as the page starts) brings about in seconds
+ */
+const PICK_RETRY_MS = [1000, 2000, 3000]
 /** this device's player has flown in creative (then the "how to fly" hint is not shown again) */
 const FLOWN_KEY = 'minebuild-flown'
 const hasFlown = () => {
@@ -660,7 +665,7 @@ export default class UI {
   async joinWorld(target: WorldTarget, opts: { quick?: boolean; mine?: boolean; noLock?: boolean } = {}): Promise<JoinResult> {
     if (this.joining || (this.playing && !this.world.local)) return 'failed'
     this.joining = true
-    this.say('Connecting...')
+    this.say('Joining a room...')
     boxity.screen('lobby')
     try {
       const snap = await this.network.join(target, !opts.quick)
@@ -674,6 +679,8 @@ export default class UI {
       // place from their next move)
       const inPlace = this.world.local && snap.gen === GEN_GROUND
       this.world.local = false
+      // in: the entering screen lets go (the land under it is drawn already) and the player stands in the room's lobby
+      this.enterScreen.holdStep = null
       this.groundBar.setStatus('')
       if (inPlace) {
         this.terrain.goRemote(snap.seed)
@@ -761,12 +768,19 @@ export default class UI {
     for (let attempt = 0; attempt < 4; attempt++) {
       let pick: QuickPick | null = null
       if (busy < 2) {
-        try {
-          // (the first pick was asked for as the page started: network warmJoin)
-          pick = await ((attempt === 0 && takeQuickPlay('plots')) || quickPlay(skip, 'plots'))
-        } catch (e) {
-          this.fail(e instanceof ApiError && e.kind === 'offline' ? 'Could not reach the server.' : 'Rooms are not available right now.', true)
-          return 'failed'
+        for (let tries = 0; !pick; tries++) {
+          try {
+            // (the first pick was asked for as the page started: network warmJoin)
+            pick = await ((attempt === 0 && tries === 0 && takeQuickPlay('plots')) || quickPlay(skip, 'plots'))
+          } catch (e) {
+            // (a backend waking up: asked again in a moment; offline or still failing: tried again later)
+            if (navigator.onLine && tries < PICK_RETRY_MS.length) {
+              await new Promise(r => setTimeout(r, PICK_RETRY_MS[tries]))
+              continue
+            }
+            this.fail(e instanceof ApiError && e.kind === 'offline' ? 'Could not reach the server.' : 'Rooms are not available right now.', true)
+            return 'failed'
+          }
         }
       }
       // (the early pick did not know what was skipped since)
@@ -823,11 +837,14 @@ export default class UI {
 
   /**
    * The one line saying what is happening on the way in: the boot screen's, the connect screen's or the
-   * entering screen's. Nothing in the local lobby: the player walks while the room is joined, with no
-   * "Connecting..." at the top (the user, 2026-12-17); only a failure's retry shows there (localFailed).
+   * entering screen's (held over the lobby until the room is in: holdForRoom). Never at the top of the game.
    */
   private say(text: string) {
-    if (this.world.local) return
+    if (this.world.local) {
+      if (this.bootUp) bootStep(text, 97)
+      if (this.enterScreen.holdStep !== null) this.enterScreen.holdStep = text
+      return
+    }
     if (this.bootUp) bootStep(text, 97)
     else if (this.connectOpen) this.connectNote.textContent = text
     else this.enterScreen.step(text)
@@ -859,7 +876,9 @@ export default class UI {
       this.hideConnect()
       this.openLocalLobby()
     }
-    // (a failure: the player walks on, and it is tried again the same way)
+    // the lobby is shown only once it is the room's: the entering screen stays over it while the room is joined
+    if (this.world.local) this.holdForRoom()
+    // (a failure: tried again the same way)
     this.localWay = way
     if (!navigator.onLine) {
       this.fail('No internet connection.', true)
@@ -883,12 +902,10 @@ export default class UI {
   }
 
   /**
-   * The local lobby (the user, 2026-12-16: walk in the lobby while the room is joined). As the game starts
-   * the Build Ground lobby is made here (its land is the same in every room: sim/ground.ts) and the player
-   * walks in it while the way in runs: on a phone over 4G the room takes seconds more than the lobby (the
-   * platform's script, its matchmaker and relay). Nothing is built, broken or used, and the ground past the
-   * gate is a wall, until the room is in: its lobby then takes this one's place where the player stands
-   * (joinWorld). The pill at the top stays empty unless joining failed (localFailed).
+   * The local lobby: as the game starts the Build Ground lobby is made here (its land is the same in every
+   * room: sim/ground.ts), under the entering screen, while the room is joined. The screen stays until the
+   * room is in (the user, 2026-12-17: walking in a lobby that was not a room yet confused): its lobby then
+   * takes this one's place (joinWorld) with the land already drawn, so the room shows the moment it joins.
    */
   private openLocalLobby() {
     if (this.playing) return
@@ -912,16 +929,22 @@ export default class UI {
     this.control.voidSpot = LOBBY_SPAWN
     this.roomName = 'Joining a room...'
     this.refreshRoomButtons()
-    // (nothing at the top while the room is joined: say)
     this.groundBar.setStatus('')
+    this.holdForRoom()
     performance.mark('mb:local')
   }
   /** the local lobby's way in (tried again after a failure) */
   private localWay: () => Promise<JoinResult> = () => this.defaultWay()
   /**
-   * The way in failed in the local lobby: the server's trouble (or no internet) is tried again by itself
-   * while the player walks on (5 s, then 10, 20, 30 at most; the pause menu's buttons try at once), anything
-   * else (a room gone, a wrong code) is the connect screen's
+   * The entering screen up and held over the local lobby until a room is in, saying `step` (the boot screen
+   * over it at the start looks the same)
+   */
+  private holdForRoom(step = 'Joining a room...') {
+    this.enterScreen.hold(step)
+  }
+  /**
+   * The way in failed: the server's trouble (or no internet) is tried again by itself, the held entering
+   * screen counting down (5 s, then 10, 20, 30 at most); anything else is the connect screen's
    */
   private localFailed(what = 'No room yet') {
     if (!this.failureRetry) {
@@ -938,7 +961,7 @@ export default class UI {
         if (this.world.local) void this.enter(this.localWay)
         return
       }
-      this.groundBar.setStatus(`${what}: trying again in ${left} s`)
+      this.holdForRoom(`${what}: trying again in ${left} s`)
       left--
     }
     tick()

@@ -18,8 +18,18 @@ export const localServerUrl = () => {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.hostname}:2567`
 }
 
+/**
+ * The hosted game server's HTTP API: the backend of the channel this page is on, the one the matchmaker
+ * sends it to (<id>.dev.play.bloxity.io: <id>.dev.host.bloxity.io; <id>.play.bloxity.io and any other page:
+ * <id>.host.bloxity.io). A dev page used to ask the prod API and got prod's rooms, which the dev server does
+ * not have ("world W536 does not exist", tried again for a minute).
+ */
+const hostedApi = () => {
+  const m = /\.(dev\.)?play\.([a-z0-9.-]+)$/.exec(location.hostname)
+  return m ? `https://${HOSTING_ID}.${m[1] ?? ''}host.${m[2]}` : `https://${HOSTING_ID}.host.bloxity.io`
+}
 /** base URL of the game server's HTTP API */
-export const apiBase = () => (HOSTING_ID ? `https://${HOSTING_ID}.host.bloxity.io` : localServerUrl().replace(/^ws/, 'http'))
+export const apiBase = () => (HOSTING_ID ? hostedApi() : localServerUrl().replace(/^ws/, 'http'))
 
 /** a world as everyone sees it */
 export type WorldInfo = { worldId: string; publicName: string; online: number; mode?: GameMode; difficulty?: Difficulty }
